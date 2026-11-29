@@ -147,7 +147,9 @@ function Start-Backup {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
     $script:LogFile = Join-Path $root 'log.txt'
     $start = Get-Date
-    $manifest = [ordered]@{ Computador = $env:COMPUTERNAME; Data = (Get-Date -Format 's'); Usuarios = @(); Downloads = $incDownloads }
+    $csInfo = Get-CimInstance Win32_ComputerSystem
+    $manifest = [ordered]@{ Computador = $env:COMPUTERNAME; Fabricante = $csInfo.Manufacturer; Modelo = $csInfo.Model
+                            Data = (Get-Date -Format 's'); Usuarios = @(); Downloads = $incDownloads }
 
     # 1. Pastas pessoais
     Step 'Copiando pastas pessoais'
@@ -229,6 +231,7 @@ function Start-Backup {
         try {
             $d = Export-WindowsDriver -Online -Destination (Join-Path $root 'drivers') -ErrorAction Stop
             Ok "$(@($d).Count) driver(s) salvos"
+            Info 'Depois de formatar, eles são instalados sozinhos (antes da internet) se este pendrive/HD estiver conectado no 1º login.'
         } catch { Warn "Não foi possível exportar os drivers: $($_.Exception.Message)" }
     }
 

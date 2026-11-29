@@ -327,7 +327,7 @@ $Apps = @(
 # ---------- Catálogo: Drivers e atualizações ----------
 # Phase 'early' roda antes de instalar apps (ex.: driver de rede do pendrive); 'late' roda depois.
 $DriverItems = @(
-    @{ Name = 'Drivers da pasta pedro\drivers do pendrive (se houver)'; On = $true; Phase = 'early'; Action = { Install-UsbDrivers } }
+    @{ Name = 'Drivers offline: pasta pedro\drivers e backup deste modelo (se houver)'; On = $true; Phase = 'early'; Action = { Install-UsbDrivers } }
 )
 if ($Vendor) {
     $DriverItems += , @{ Name = "App de drivers do fabricante: $($Vendor.Name)"; On = $true; Phase = 'late'; Action = { Install-VendorTool } }
@@ -486,9 +486,21 @@ function Set-ProductKey($key) {
 
 # ---------- Drivers e atualizações ----------
 function Install-UsbDrivers {
-    $dirs = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object DriveLetter |
-        ForEach-Object { "$($_.DriveLetter):\pedro\drivers" } | Where-Object { Test-Path $_ })
-    if ($dirs.Count -eq 0) { Log '  Nenhuma pasta pedro\drivers encontrada em pendrives — pulando' 'aviso'; return }
+    $model = (Get-CimInstance Win32_ComputerSystem).Model
+    $dirs = @()
+    foreach ($v in Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and "$($_.DriveLetter):" -ne $env:SystemDrive }) {
+        $generic = "$($v.DriveLetter):\pedro\drivers"
+        if (Test-Path $generic) { $dirs += $generic }
+        # Drivers de um backup do pedro feito neste mesmo modelo de PC
+        foreach ($b in Get-ChildItem "$($v.DriveLetter):\pedro-backup" -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending) {
+            $mf = Join-Path $b.FullName 'backup.json'
+            if ((Test-Path $mf) -and (Test-Path (Join-Path $b.FullName 'drivers'))) {
+                $m = Get-Content $mf -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($m.Modelo -and $m.Modelo -eq $model) { $dirs += (Join-Path $b.FullName 'drivers'); Log "  Backup deste modelo encontrado: $($b.Name)"; break }
+            }
+        }
+    }
+    if ($dirs.Count -eq 0) { Log '  Nenhuma pasta pedro\drivers nem backup deste modelo encontrados — pulando' 'aviso'; return }
     foreach ($d in $dirs) {
         Log "  Instalando drivers de $d ..."
         $code = Invoke-Proc 'pnputil.exe' "/add-driver `"$d\*.inf`" /subdirs /install"

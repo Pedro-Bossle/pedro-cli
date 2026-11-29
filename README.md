@@ -17,7 +17,7 @@ Depois é só digitar **`pedro`** em qualquer terminal para abrir o menu.
 1. **`pedro --backup`** no PC antigo → salva tudo num pendrive/HD externo
 2. **`pedro --pendrive`** (uma vez) → seu pendrive do Windows passa a instalar sozinho
 3. Formata: no boot só escolhe a partição; conta local, idioma e teclado já vêm prontos
-4. No primeiro login o **pedro abre sozinho** → **Setup inicial** com um perfil
+4. No primeiro login (com o pendrive ainda conectado) os **drivers de Wi-Fi/rede são instalados sem internet** — da pasta `pedro\drivers` e do backup desse mesmo modelo — e o **pedro abre sozinho** → **Setup inicial** com um perfil
 5. **`pedro --restaurar`** → arquivos, Wi-Fi, favoritos e drivers de volta
 6. O setup gera o **laudo** na Área de Trabalho para entregar ao cliente
 
@@ -74,4 +74,5 @@ Os scripts são sempre baixados na versão mais recente deste repositório: edit
 | `Backup-Windows.ps1` | `pedro --backup` / `--restaurar` |
 | `Laudo-Windows.ps1` | `pedro --laudo` |
 | `Pendrive-Windows.ps1` | `pedro --pendrive` |
+| `Primeiro-Login.ps1` | vai para o pendrive; no 1º login instala drivers offline e abre o pedro |
 | `Iniciar-Setup.bat` | setup sem instalar nada (dois cliques) |

@@ -97,8 +97,12 @@ $intlOobe = if ($hasPtBr) { @"
 
 $firstLogon = ''
 if ($runPedro) {
-    $ps = "while (-not (Test-Connection 1.1.1.1 -Count 1 -Quiet)) { Write-Host 'Aguardando internet... conecte no Wi-Fi ou no cabo.' -ForegroundColor Yellow; Start-Sleep 5 }; " +
-          "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm https://devbossle.com.br/pedro | iex"
+    # Procura o Primeiro-Login.ps1 em qualquer unidade (o pendrive pode mudar de letra).
+    # Se o pendrive já tiver sido removido, só espera a internet e abre o pedro online.
+    $ps = "`$f = Get-PSDrive -PSProvider FileSystem | ForEach-Object { Join-Path `$_.Root 'pedro\Primeiro-Login.ps1' } | Where-Object { Test-Path `$_ } | Select-Object -First 1; " +
+          "if (`$f) { & `$f } else { " +
+          "while (-not (Test-Connection 1.1.1.1 -Count 1 -Quiet)) { Write-Host 'Aguardando internet... conecte no Wi-Fi ou no cabo.' -ForegroundColor Yellow; Start-Sleep 5 }; " +
+          "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; irm https://devbossle.com.br/pedro | iex }"
     $firstLogon = @"
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
@@ -180,6 +184,42 @@ New-Item -ItemType Directory -Path $drv -Force | Out-Null
     'Dica: para notebooks com Intel 11ª geração ou mais nova que não mostram o disco na instalação,',
     'coloque também o driver Intel RST/VMD aqui e use "Carregar driver" na tela de partições.'
 ) | Set-Content "$drv\LEIA-ME.txt" -Encoding UTF8
+
+# Script do primeiro login (instala drivers offline antes de precisar de internet)
+$plDest = "$drive\pedro\Primeiro-Login.ps1"
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Pedro-Bossle/pedro-cli/main/Primeiro-Login.ps1' -OutFile $plDest -ErrorAction Stop
+} catch {
+    $local = Join-Path $PSScriptRoot 'Primeiro-Login.ps1'
+    if (Test-Path $local) { Copy-Item $local $plDest -Force }
+    else { Write-Host '  ! Não consegui baixar o Primeiro-Login.ps1 — no 1º login ele vai direto para a internet.' -ForegroundColor Yellow }
+}
+
+# Drivers de rede DESTE PC (útil quando você vai formatar este mesmo computador)
+if (Ask 'Copiar para o pendrive os drivers de rede/Wi-Fi deste PC? (use se for formatar ESTE PC)' $false) {
+    $model = ((Get-CimInstance Win32_ComputerSystem).Model -replace '[\\/:*?"<>|]', '').Trim()
+    $tmp = Join-Path $env:TEMP 'pedro-drivers-rede'
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    $netInfs = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue |
+        Where-Object { $_.DeviceClass -eq 'NET' -and $_.InfName -like 'oem*.inf' } | Select-Object -ExpandProperty InfName -Unique
+    $n = 0
+    foreach ($inf in $netInfs) {
+        $out = Join-Path $tmp ($inf -replace '\.inf$', '')
+        New-Item -ItemType Directory -Path $out -Force | Out-Null
+        pnputil /export-driver $inf "$out" 2>&1 | Out-Null
+        if (Get-ChildItem $out -Filter *.inf -ErrorAction SilentlyContinue) { $n++ } else { Remove-Item $out -Recurse -Force }
+    }
+    if ($n -gt 0) {
+        if (-not $model) { $model = 'este-pc' }
+        New-Item -ItemType Directory -Path "$drv\$model" -Force | Out-Null
+        Copy-Item "$tmp\*" "$drv\$model" -Recurse -Force
+        Write-Host "  ✓ $n driver(s) de rede copiados para $drv\$model" -ForegroundColor Green
+    } else {
+        Write-Host '  ! Nenhum driver de rede de terceiros encontrado (o Windows já deve ter o driver nativo).' -ForegroundColor Yellow
+    }
+}
 
 Write-Host ''
 Write-Host '  ───────────────────────────────────────────' -ForegroundColor Blue
