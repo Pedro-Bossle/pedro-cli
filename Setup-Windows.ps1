@@ -1,11 +1,18 @@
 ﻿<#
     Setup rápido Windows 10 / 11 — interface gráfica
-    devbossle
+    devbossle  •  pedro --setup-inicial
 
-    Como usar: dê dois cliques em "Iniciar-Setup.bat" (pede permissão de administrador).
-    Marque o que quiser em cada aba e clique em "Executar selecionados".
+    Escolha um perfil no topo (ou marque à mão em cada aba) e clique em "Executar selecionados".
     Log salvo na Área de Trabalho: setup-windows-log.txt
 #>
+
+# ---------- Sua marca ----------
+$Brand = @{
+    Nome     = 'devbossle'
+    Site     = 'devbossle.com.br'
+    WhatsApp = '(54) 99674-2031'
+}
+$RepoRaw = 'https://raw.githubusercontent.com/Pedro-Bossle/pedro-cli/main'
 
 # ---------- Elevação para administrador ----------
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -18,12 +25,26 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Build    = [Environment]::OSVersion.Version.Build
 $IsWin11  = $Build -ge 22000
 $OsName   = (Get-CimInstance Win32_OperatingSystem).Caption
+$Maker    = (Get-CimInstance Win32_ComputerSystem).Manufacturer
 $LogFile  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'setup-windows-log.txt'
 $script:NeedExplorerRestart = $false
+
+# App oficial de drivers de cada fabricante
+$Vendor = switch -Regex ($Maker) {
+    'ASUS'          { @{ Name = 'MyASUS (Microsoft Store)'; Store = 'MyASUS' } }
+    'Dell'          { @{ Name = 'Dell Command | Update';     Id = 'Dell.CommandUpdate' } }
+    'Lenovo'        { @{ Name = 'Lenovo System Update';      Id = 'Lenovo.SystemUpdate' } }
+    'HP|Hewlett'    { @{ Name = 'HP Support Assistant';      Id = 'HP.SupportAssistant' } }
+    'Acer'          { @{ Name = 'Acer (site de drivers)';    Url = 'https://www.acer.com/br-pt/support/drivers-and-manuals' } }
+    'Samsung'       { @{ Name = 'Samsung Update (Store)';    Store = 'Samsung Update' } }
+    'Positivo'      { @{ Name = 'Positivo (site de drivers)'; Url = 'https://www.meupositivo.com.br/suporte' } }
+    default         { $null }
+}
 
 # ---------- Helpers ----------
 function Log([string]$msg, [string]$level = 'info') {
@@ -54,6 +75,60 @@ function Invoke-Proc($File, $Arguments, [switch]$Visible) {
     }
     return $p.ExitCode
 }
+
+# Roda um script PowerShell demorado em segundo plano e mostra o que ele escreve no log da janela.
+# O script recebe como 1º argumento o arquivo onde deve escrever o progresso.
+function Invoke-Background([string]$code) {
+    $id  = [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $ps1 = Join-Path $env:TEMP "pedro-bg-$id.ps1"
+    $out = Join-Path $env:TEMP "pedro-bg-$id.log"
+    [IO.File]::WriteAllText($ps1, $code, (New-Object System.Text.UTF8Encoding($true)))
+    New-Item -ItemType File -Path $out -Force | Out-Null
+    $p = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" `"$out`"" -WindowStyle Hidden -PassThru
+    $read = 0
+    while ($true) {
+        $finished = $p.HasExited
+        try {
+            $lines = @(Get-Content $out -Encoding UTF8 -ErrorAction Stop)
+            for ($i = $read; $i -lt $lines.Count; $i++) { Log "    $($lines[$i])" }
+            $read = $lines.Count
+        } catch {}
+        if ($finished) { break }
+        for ($k = 0; $k -lt 10; $k++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    }
+    Remove-Item $ps1 -Force -ErrorAction SilentlyContinue
+    return $p.ExitCode
+}
+
+# Script do Windows Update (roda em segundo plano)
+$WindowsUpdateScript = @'
+$out = $args[0]
+function W($m) { Add-Content -Path $out -Value $m -Encoding UTF8 }
+try {
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $session.ClientApplicationID = 'pedro'
+    W 'Procurando atualizações e drivers (pode levar alguns minutos)...'
+    $result = $session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0")
+    $list = New-Object -ComObject Microsoft.Update.UpdateColl
+    foreach ($u in $result.Updates) {
+        if ($u.InstallationBehavior.CanRequestUserInput) { continue }
+        if ($u.Title -match 'Feature update|Atualização de recursos|Upgrade to Windows') { W "Pulando (atualização de versão): $($u.Title)"; continue }
+        if (-not $u.EulaAccepted) { $u.AcceptEula() }
+        [void]$list.Add($u)
+        W "• $($u.Title)"
+    }
+    if ($list.Count -eq 0) { W 'Nenhuma atualização pendente.'; exit 0 }
+    W "Baixando $($list.Count) atualização(ões)..."
+    $dl = $session.CreateUpdateDownloader(); $dl.Updates = $list; [void]$dl.Download()
+    W 'Instalando...'
+    $inst = $session.CreateUpdateInstaller(); $inst.Updates = $list
+    $r = $inst.Install()
+    $txt = switch ($r.ResultCode) { 2 { 'tudo instalado' } 3 { 'instalado, com alguns erros' } 4 { 'falhou' } 5 { 'cancelado' } default { "código $($r.ResultCode)" } }
+    W "Resultado: $txt."
+    if ($r.RebootRequired) { W 'É preciso reiniciar o PC para concluir.' }
+    if ($r.ResultCode -in 2, 3) { exit 0 } else { exit 1 }
+} catch { W "ERRO: $($_.Exception.Message)"; exit 1 }
+'@
 
 # ---------- Catálogo: Otimizações ----------
 $Tweaks = @(
@@ -131,6 +206,30 @@ $Tweaks = @(
     } }
     @{ Name = 'Desativar hibernação (libera espaço no disco)'; On = $false; Action = {
         powercfg -h off
+    } }
+    @{ Name = 'Idioma/região pt-BR e fuso horário de Brasília'; On = $true; Action = {
+        Set-Culture pt-BR
+        Set-WinHomeLocation -GeoId 32
+        Set-TimeZone -Id 'E. South America Standard Time'
+        Start-Service w32time -ErrorAction SilentlyContinue
+        w32tm /resync /force 2>&1 | Out-Null
+    } }
+    @{ Name = 'Teclado ABNT2 (desmarque se o teclado for americano)'; On = $true; Action = {
+        $list = Get-WinUserLanguageList
+        $pt = $list | Where-Object LanguageTag -eq 'pt-BR' | Select-Object -First 1
+        if (-not $pt) { $list.Insert(0, (New-WinUserLanguageList 'pt-BR')[0]); $pt = $list[0] }
+        $pt.InputMethodTips.Clear()
+        $pt.InputMethodTips.Add('0416:00010416')
+        Set-WinUserLanguageList $list -Force
+    } }
+    @{ Name = 'Desativar inicialização rápida (evita bugs ao desligar)'; On = $true; Action = {
+        Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' 'HiberbootEnabled' 0
+    } }
+    @{ Name = 'Energia: tela apaga em 15 min e não suspende na tomada'; On = $true; Action = {
+        powercfg /change monitor-timeout-ac 15
+        powercfg /change standby-timeout-ac 0
+        powercfg /change monitor-timeout-dc 5
+        powercfg /change standby-timeout-dc 15
     } }
     @{ Name = 'Limpar arquivos temporários'; On = $true; Action = {
         foreach ($p in "$env:TEMP\*", "$env:SystemRoot\Temp\*", "$env:SystemRoot\SoftwareDistribution\Download\*") {
@@ -225,12 +324,42 @@ $Apps = @(
     @{ Name = 'PowerToys';                   Id = 'Microsoft.PowerToys';                 On = $false }
 )
 
-# ---------- Ações ----------
-function Invoke-Tweak($t) {
-    Log "Otimização: $($t.Name)..."
-    try { & $t.Action; Log "  OK" 'ok' } catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
+# ---------- Catálogo: Drivers e atualizações ----------
+# Phase 'early' roda antes de instalar apps (ex.: driver de rede do pendrive); 'late' roda depois.
+$DriverItems = @(
+    @{ Name = 'Drivers da pasta pedro\drivers do pendrive (se houver)'; On = $true; Phase = 'early'; Action = { Install-UsbDrivers } }
+)
+if ($Vendor) {
+    $DriverItems += , @{ Name = "App de drivers do fabricante: $($Vendor.Name)"; On = $true; Phase = 'late'; Action = { Install-VendorTool } }
+}
+$DriverItems += @(
+    @{ Name = 'Windows Update: instalar atualizações e drivers (demora)'; On = $true;  Phase = 'late'; Action = { Invoke-WindowsUpdate } }
+    @{ Name = 'Atualizar programas já instalados (winget upgrade)';     On = $false; Phase = 'late'; Action = { Update-AllApps } }
+)
+
+# ---------- Catálogo: Finalizar ----------
+$FinalItems = @(
+    @{ Name = "Marca $($Brand.Nome) em Configurações → Sobre (contato de suporte)"; On = $true; Action = { Set-Branding } }
+    @{ Name = "Atalho ""Suporte $($Brand.Nome)"" (RustDesk) na Área de Trabalho";   On = $true; Action = { Add-SupportShortcut } }
+    @{ Name = 'Instalar o comando pedro e agendar otimização a cada 4 semanas';      On = $true; Action = { Install-PedroAndSchedule } }
+    @{ Name = 'Gerar laudo do PC na Área de Trabalho (abre no fim)';                 On = $true; Action = { $script:WantLaudo = $true } }
+)
+
+# ---------- Perfis ----------
+# Apps = lista exata de apps marcados. On/Off = itens de outras abas para marcar/desmarcar além do padrão.
+$BasicApps = @('Google Chrome', '7-Zip', 'VLC Media Player', 'Adobe Acrobat Reader', 'Visual C++ Redist (2015+)', '.NET Desktop Runtime 8')
+$Presets = [ordered]@{
+    'Padrão'         = @{}
+    'Cliente básico' = @{ Apps = $BasicApps }
+    'Escritório'     = @{ Apps = $BasicApps + @('Microsoft 365 (Office)', 'Zoom', 'Notepad++') }
+    'Gamer'          = @{ Apps = $BasicApps + @('Steam', 'Discord')
+                          On   = @('Efeitos visuais: priorizar desempenho') }
+    'Dev'            = @{ Apps = $BasicApps + @('Notepad++', 'Visual Studio Code', 'Git', 'PowerToys', 'Mozilla Firefox')
+                          On   = @('Barra de tarefas alinhada à esquerda', 'Atualizar programas já instalados (winget upgrade)')
+                          Off  = @("Marca $($Brand.Nome) em Configurações → Sobre (contato de suporte)", "Atalho ""Suporte $($Brand.Nome)"" (RustDesk) na Área de Trabalho", 'Gerar laudo do PC na Área de Trabalho (abre no fim)') }
 }
 
+# ---------- Ações ----------
 # Remove um app da Store. Tenta para todos os usuários; se o Windows recusar
 # (erro 0x80070002, comum no Win10), remove da conta atual. Confere no final.
 function Remove-Bloat($pattern) {
@@ -249,11 +378,13 @@ function Remove-Bloat($pattern) {
 
 function Invoke-RemoveBloat($b) {
     Log "Removendo: $($b.Name)..."
-    switch (Remove-Bloat $b.Pkg) {
+    $status = Remove-Bloat $b.Pkg
+    switch ($status) {
         'removido' { Log '  Removido' 'ok' }
         'ausente'  { Log '  Não estava instalado' 'aviso' }
         'falhou'   { Log '  Não foi possível remover (o Windows recusou)' 'erro' }
     }
+    return $status
 }
 
 function Get-InstalledPrograms {
@@ -302,13 +433,17 @@ function Invoke-UninstallOem($o) {
 
     if ($found -eq 0) { Log '  Não encontrado neste PC' 'aviso' }
     elseif ($o.Tip)   { Log "  Dica: $($o.Tip)" 'aviso' }
+    return ($found -gt 0)
 }
 
 function Test-Winget {
     if (Get-Command winget -ErrorAction SilentlyContinue) { return $true }
-    Log 'winget não encontrado. Abrindo a Microsoft Store no "Instalador de Aplicativo"...' 'erro'
-    Log 'Instale/atualize o Instalador de Aplicativo e rode o setup de novo.' 'aviso'
-    Start-Process 'ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1'
+    if (-not $script:WingetWarned) {
+        $script:WingetWarned = $true
+        Log 'winget não encontrado. Abrindo a Microsoft Store no "Instalador de Aplicativo"...' 'erro'
+        Log 'Instale/atualize o Instalador de Aplicativo e rode o setup de novo para instalar os apps.' 'aviso'
+        Start-Process 'ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1'
+    }
     return $false
 }
 
@@ -316,10 +451,10 @@ function Install-App($a) {
     Log "Instalando: $($a.Name)..."
     $code = Invoke-Proc 'winget' "install --id $($a.Id) -e --silent --source winget --accept-package-agreements --accept-source-agreements"
     switch ($code) {
-        0           { Log '  Instalado' 'ok' }
-        -1978335189 { Log '  Já estava instalado/atualizado' 'aviso' }
-        -1978335135 { Log '  Já estava instalado' 'aviso' }
-        default     { Log "  Falhou (código $code)" 'erro' }
+        0           { Log '  Instalado' 'ok';                       return $true }
+        -1978335189 { Log '  Já estava instalado/atualizado' 'aviso'; return $true }
+        -1978335135 { Log '  Já estava instalado' 'aviso';          return $true }
+        default     { Log "  Falhou (código $code)" 'erro';         return $false }
     }
 }
 
@@ -349,14 +484,108 @@ function Set-ProductKey($key) {
     Update-ActStatus
 }
 
+# ---------- Drivers e atualizações ----------
+function Install-UsbDrivers {
+    $dirs = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object DriveLetter |
+        ForEach-Object { "$($_.DriveLetter):\pedro\drivers" } | Where-Object { Test-Path $_ })
+    if ($dirs.Count -eq 0) { Log '  Nenhuma pasta pedro\drivers encontrada em pendrives — pulando' 'aviso'; return }
+    foreach ($d in $dirs) {
+        Log "  Instalando drivers de $d ..."
+        $code = Invoke-Proc 'pnputil.exe' "/add-driver `"$d\*.inf`" /subdirs /install"
+        if ($code -in 0, 3010) { Log "  Drivers instalados$(if ($code -eq 3010) { ' (reinício necessário)' })" 'ok' }
+        else { Log "  pnputil terminou com código $code (alguns drivers podem não ser deste PC)" 'aviso' }
+    }
+}
+
+function Install-VendorTool {
+    if (-not $Vendor) { return }
+    if ($Vendor.Id) {
+        if (Test-Winget) { [void](Install-App @{ Name = $Vendor.Name; Id = $Vendor.Id }) }
+    } elseif ($Vendor.Store) {
+        Start-Process "ms-windows-store://search/?query=$([uri]::EscapeDataString($Vendor.Store))"
+        Log "  Abri a Microsoft Store em '$($Vendor.Store)' — clique em Obter/Instalar." 'aviso'
+    } elseif ($Vendor.Url) {
+        Start-Process $Vendor.Url
+        Log "  Abri o site de drivers do fabricante no navegador." 'aviso'
+    }
+}
+
+function Invoke-WindowsUpdate {
+    Log '  Isso pode levar de 5 a 40 minutos. A janela continua respondendo.'
+    $code = Invoke-Background $WindowsUpdateScript
+    if ($code -ne 0) { throw 'Windows Update não concluiu (veja as linhas acima)' }
+}
+
+function Update-AllApps {
+    if (-not (Test-Winget)) { return }
+    $code = Invoke-Proc 'winget' 'upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
+    if ($code -ne 0) { Log "  winget terminou com código $code (algum app pode não ter atualizado)" 'aviso' }
+}
+
+# ---------- Finalizar ----------
+function Set-Branding {
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation'
+    Set-Reg $k 'Manufacturer' $Brand.Nome 'String'
+    Set-Reg $k 'SupportPhone' "WhatsApp $($Brand.WhatsApp)" 'String'
+    Set-Reg $k 'SupportURL'   "https://$($Brand.Site)" 'String'
+    Set-Reg $k 'SupportHours' 'Suporte técnico e manutenção' 'String'
+}
+
+function Add-SupportShortcut {
+    $exe = Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe'
+    if (-not (Test-Path $exe) -and (Test-Winget)) { [void](Install-App @{ Name = 'RustDesk'; Id = 'RustDesk.RustDesk' }) }
+    if (-not (Test-Path $exe)) { throw 'RustDesk não foi encontrado/instalado' }
+    $lnk = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) "Suporte $($Brand.Nome).lnk"
+    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+    $sc.TargetPath = $exe
+    $sc.Description = "Suporte remoto $($Brand.Nome) — WhatsApp $($Brand.WhatsApp)"
+    $sc.Save()
+}
+
+function Install-PedroAndSchedule {
+    $dir = Join-Path $env:LOCALAPPDATA 'pedro'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    foreach ($f in 'pedro.cmd', 'pedro.ps1') { Invoke-WebRequest -UseBasicParsing -Uri "$RepoRaw/$f" -OutFile (Join-Path $dir $f) -ErrorAction Stop }
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($userPath -split ';') -notcontains $dir) {
+        [Environment]::SetEnvironmentVariable('Path', (($userPath.TrimEnd(';') + ';' + $dir).TrimStart(';')), 'User')
+    }
+    $action    = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$(Join-Path $dir 'pedro.cmd')`" --otimizar --silencioso"
+    $trigger   = New-ScheduledTaskTrigger -Weekly -WeeksInterval 4 -DaysOfWeek Sunday -At 12:00
+    $principalT = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+    $settings  = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    Register-ScheduledTask -TaskName 'pedro - revisao de otimizacao' -Action $action -Trigger $trigger -Principal $principalT -Settings $settings -Force | Out-Null
+}
+
+function Rename-PC([string]$name) {
+    if ($name -notmatch '^[A-Za-z0-9-]{1,15}$' -or $name -match '^\d+$') { throw 'Nome inválido: use até 15 letras, números ou hífen (não só números)' }
+    if ($name -eq $env:COMPUTERNAME) { Log '  O PC já tem esse nome' 'aviso'; return }
+    Rename-Computer -NewName $name -Force -ErrorAction Stop -WarningAction SilentlyContinue
+}
+
+function New-Laudo($servicesLines) {
+    $svc = Join-Path $env:TEMP 'pedro-servicos.txt'
+    $servicesLines | Set-Content $svc -Encoding UTF8
+    # Rodando da pasta do projeto (Iniciar-Setup.bat) usa o arquivo ao lado; senão baixa o mais novo
+    $laudo = Join-Path $PSScriptRoot 'Laudo-Windows.ps1'
+    if (-not (Test-Path $laudo) -or ((Resolve-Path $PSScriptRoot).Path.TrimEnd('\') -eq (Resolve-Path $env:TEMP).Path.TrimEnd('\'))) {
+        $laudo = Join-Path $env:TEMP 'Laudo-Windows.ps1'
+        Invoke-WebRequest -UseBasicParsing -Uri "$RepoRaw/Laudo-Windows.ps1" -OutFile $laudo -ErrorAction Stop
+    }
+    $code = Invoke-Proc 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$laudo`" `"$svc`""
+    if ($code -ne 0) { throw "Laudo terminou com código $code" }
+}
+
 # ================= INTERFACE =================
 $font      = New-Object System.Drawing.Font('Segoe UI', 9.5)
 $fontTitle = New-Object System.Drawing.Font('Segoe UI Semibold', 15)
-$accent    = [System.Drawing.Color]::FromArgb(0, 120, 212)
+$accent    = [System.Drawing.Color]::FromArgb(0, 122, 85)     # verde devbossle
+$dark      = [System.Drawing.Color]::FromArgb(12, 18, 16)
+$mint      = [System.Drawing.Color]::FromArgb(0, 212, 146)
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = 'Setup rápido do Windows — devbossle'
-$form.Size = New-Object System.Drawing.Size(820, 720)
+$form.Text = "Setup rápido do Windows — $($Brand.Nome)"
+$form.Size = New-Object System.Drawing.Size(840, 730)
 $form.StartPosition = 'CenterScreen'
 $form.Font = $font
 $form.FormBorderStyle = 'FixedSingle'
@@ -364,39 +593,50 @@ $form.MaximizeBox = $false
 $form.BackColor = [System.Drawing.Color]::White
 
 $header = New-Object System.Windows.Forms.Panel
-$header.Dock = 'Top'; $header.Height = 70; $header.BackColor = $accent
+$header.Dock = 'Top'; $header.Height = 74; $header.BackColor = $dark
 $form.Controls.Add($header)
 
 $lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = 'Setup rápido do Windows'
+$lblTitle.Text = "Setup rápido do Windows"
 $lblTitle.Font = $fontTitle; $lblTitle.ForeColor = 'White'
 $lblTitle.Location = '18,8'; $lblTitle.AutoSize = $true
 $header.Controls.Add($lblTitle)
 
 $lblOs = New-Object System.Windows.Forms.Label
-$lblOs.Text = "$OsName  •  build $Build  •  $env:COMPUTERNAME"
-$lblOs.ForeColor = [System.Drawing.Color]::FromArgb(220, 235, 255)
-$lblOs.Location = '20,42'; $lblOs.AutoSize = $true
+$lblOs.Text = "$OsName  •  build $Build  •  $Maker  •  $env:COMPUTERNAME"
+$lblOs.ForeColor = $mint
+$lblOs.Location = '20,44'; $lblOs.AutoSize = $true
 $header.Controls.Add($lblOs)
 
+$lblPreset = New-Object System.Windows.Forms.Label
+$lblPreset.Text = 'Perfil:'; $lblPreset.ForeColor = 'White'
+$lblPreset.Location = '590,14'; $lblPreset.AutoSize = $true
+$header.Controls.Add($lblPreset)
+
+$cmbPreset = New-Object System.Windows.Forms.ComboBox
+$cmbPreset.DropDownStyle = 'DropDownList'
+$cmbPreset.Location = '640,10'; $cmbPreset.Size = '170,26'
+foreach ($k in $Presets.Keys) { [void]$cmbPreset.Items.Add($k) }
+$header.Controls.Add($cmbPreset)
+
 $tabs = New-Object System.Windows.Forms.TabControl
-$tabs.Location = '12,82'; $tabs.Size = '780,330'
+$tabs.Location = '12,86'; $tabs.Size = '800,330'
 $form.Controls.Add($tabs)
 
-# Cria uma aba com lista de caixas de seleção
-function New-CheckTab($title, $hint, $items) {
+# Cria uma aba com lista de caixas de seleção ($offset = espaço extra no topo)
+function New-CheckTab($title, $hint, $items, [int]$offset = 0) {
     $page = New-Object System.Windows.Forms.TabPage
-    $page.Text = "  $title  "; $page.BackColor = 'White'; $page.Padding = '8,8,8,8'
+    $page.Text = " $title "; $page.BackColor = 'White'
 
     $lbl = New-Object System.Windows.Forms.Label
     $lbl.Text = $hint; $lbl.ForeColor = 'DimGray'
-    $lbl.Location = '10,8'; $lbl.Size = '750,20'
+    $lbl.Location = '10,8'; $lbl.Size = '770,20'
     $page.Controls.Add($lbl)
 
     $list = New-Object System.Windows.Forms.CheckedListBox
-    $list.Location = '10,32'; $list.Size = '752,225'
+    $list.Location = "10,$(32 + $offset)"; $list.Size = "772,$(225 - $offset)"
     $list.CheckOnClick = $true; $list.BorderStyle = 'FixedSingle'
-    $list.MultiColumn = $true; $list.ColumnWidth = 370
+    $list.MultiColumn = $true; $list.ColumnWidth = 380
     $visible = @()
     foreach ($i in $items) {
         if ($i.Win11 -and -not $IsWin11) { continue }
@@ -420,25 +660,41 @@ function New-CheckTab($title, $hint, $items) {
     return $list
 }
 
-$listTweaks = New-CheckTab 'Otimizar'      'Ajustes de desempenho e privacidade. Itens só do Windows 11 aparecem apenas no 11.' $Tweaks
-$listBloat  = New-CheckTab 'Remover'       'Apps pré-instalados que podem ser removidos com segurança.' $Bloat
-$listOem    = New-CheckTab 'Fabricante / Antivírus' 'Antivírus de teste e programas de marca. Os da HP/Dell/Lenovo/Acer/ASUS vêm desmarcados: confira antes.' $Oem
-$listApps   = New-CheckTab 'Instalar apps' 'Instalados em modo silencioso pelo winget (precisa de internet).' $Apps
+$listTweaks  = New-CheckTab 'Otimizar'   'Desempenho, privacidade e ajustes básicos. Itens só do Windows 11 aparecem apenas no 11.' $Tweaks
+$listBloat   = New-CheckTab 'Remover apps' 'Apps pré-instalados que podem ser removidos com segurança.' $Bloat
+$listOem     = New-CheckTab 'Fabricante' 'Antivírus de teste e programas de marca. Os da HP/Dell/Lenovo/Acer/ASUS vêm desmarcados: confira antes.' $Oem
+$listApps    = New-CheckTab 'Instalar'   'Instalados em modo silencioso pelo winget (precisa de internet).' $Apps
+$listDrivers = New-CheckTab 'Drivers'    "Fabricante detectado: $Maker. Drivers do pendrive são instalados antes de tudo (útil se o Wi-Fi não funcionar)." $DriverItems
+$listFinal   = New-CheckTab 'Finalizar'  'Toques finais. O laudo é gerado por último, com tudo o que foi feito.' $FinalItems 40
+
+$lblName = New-Object System.Windows.Forms.Label
+$lblName.Text = 'Nome do PC (deixe vazio para manter):'
+$lblName.Location = '10,40'; $lblName.AutoSize = $true
+$listFinal.Parent.Controls.Add($lblName)
+
+$txtPcName = New-Object System.Windows.Forms.TextBox
+$txtPcName.Location = '260,37'; $txtPcName.Size = '200,24'; $txtPcName.MaxLength = 15
+$listFinal.Parent.Controls.Add($txtPcName)
+
+$lblNameHint = New-Object System.Windows.Forms.Label
+$lblNameHint.Text = "atual: $env:COMPUTERNAME  •  ex.: NOTE-MARIA, ESCRITORIO-01"
+$lblNameHint.ForeColor = 'DimGray'; $lblNameHint.Location = '470,40'; $lblNameHint.AutoSize = $true
+$listFinal.Parent.Controls.Add($lblNameHint)
 
 # --- Aba Ativação ---
 $pageAct = New-Object System.Windows.Forms.TabPage
-$pageAct.Text = '  Ativação  '; $pageAct.BackColor = 'White'
+$pageAct.Text = ' Ativação '; $pageAct.BackColor = 'White'
 $tabs.TabPages.Add($pageAct)
 
 $lblActInfo = New-Object System.Windows.Forms.Label
-$lblActInfo.Location = '14,12'; $lblActInfo.Size = '750,60'; $lblActInfo.ForeColor = 'DimGray'
+$lblActInfo.Location = '14,12'; $lblActInfo.Size = '770,60'; $lblActInfo.ForeColor = 'DimGray'
 $lblActInfo.Text = "Ativação oficial: muitos notebooks/PCs de marca trazem a chave gravada na BIOS. " +
                    "Se o PC já teve Windows ativado, a licença digital volta sozinha ao conectar na internet. " +
                    "Também é possível digitar uma chave comprada."
 $pageAct.Controls.Add($lblActInfo)
 
 $lblActStatus = New-Object System.Windows.Forms.Label
-$lblActStatus.Location = '14,80'; $lblActStatus.Size = '750,24'
+$lblActStatus.Location = '14,80'; $lblActStatus.Size = '770,24'
 $lblActStatus.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10.5)
 $lblActStatus.Text = 'Windows: clique em "Verificar status"'
 $pageAct.Controls.Add($lblActStatus)
@@ -460,36 +716,53 @@ New-ActButton 'Digitar chave...' 400 116 160 {
     $k = [Microsoft.VisualBasic.Interaction]::InputBox('Digite a chave do Windows (XXXXX-XXXXX-XXXXX-XXXXX-XXXXX):', 'Chave do Windows', '')
     if ($k) { Set-ProductKey $k.Trim().ToUpper() }
 }
-New-ActButton 'Tentar ativar (licença digital)' 568 116 200 { Log 'Tentando ativar...'; Invoke-Slmgr '/ato'; Update-ActStatus }
+New-ActButton 'Tentar ativar (licença digital)' 568 116 210 { Log 'Tentando ativar...'; Invoke-Slmgr '/ato'; Update-ActStatus }
 New-ActButton 'Abrir Configurações de Ativação' 14 160 250 { Start-Process 'ms-settings:activation' }
 
 $lblOffice = New-Object System.Windows.Forms.Label
-$lblOffice.Location = '14,214'; $lblOffice.Size = '750,60'; $lblOffice.ForeColor = 'DimGray'
-$lblOffice.Text = "Office: instale o Microsoft 365 pela aba 'Instalar apps' e entre com a conta Microsoft que tem a assinatura. " +
+$lblOffice.Location = '14,214'; $lblOffice.Size = '770,60'; $lblOffice.ForeColor = 'DimGray'
+$lblOffice.Text = "Office: instale o Microsoft 365 pela aba 'Instalar' e entre com a conta Microsoft que tem a assinatura. " +
                   "Sem licença? O LibreOffice é gratuito e abre arquivos do Word/Excel."
 $pageAct.Controls.Add($lblOffice)
 
+# --- Perfis ---
+$AllLists = @($listTweaks, $listBloat, $listOem, $listApps, $listDrivers, $listFinal)
+function Apply-Preset($name) {
+    $p = $Presets[$name]
+    foreach ($list in $AllLists) {
+        for ($k = 0; $k -lt $list.Items.Count; $k++) {
+            $item = $list.Tag[$k]
+            $on = [bool]$item.On
+            if ($list -eq $listApps -and $p.Apps) { $on = $p.Apps -contains $item.Name }
+            if ($p.On  -and ($p.On  -contains $item.Name)) { $on = $true }
+            if ($p.Off -and ($p.Off -contains $item.Name)) { $on = $false }
+            $list.SetItemChecked($k, $on)
+        }
+    }
+}
+$cmbPreset.Add_SelectedIndexChanged({ Apply-Preset $cmbPreset.SelectedItem; Log "Perfil aplicado: $($cmbPreset.SelectedItem)" })
+
 # --- Rodapé: progresso, log, botões ---
 $progress = New-Object System.Windows.Forms.ProgressBar
-$progress.Location = '12,422'; $progress.Size = '780,16'
+$progress.Location = '12,426'; $progress.Size = '800,16'
 $form.Controls.Add($progress)
 
 $txtLog = New-Object System.Windows.Forms.RichTextBox
-$txtLog.Location = '12,446'; $txtLog.Size = '780,172'
-$txtLog.ReadOnly = $true; $txtLog.BackColor = [System.Drawing.Color]::FromArgb(30, 30, 30)
+$txtLog.Location = '12,450'; $txtLog.Size = '800,172'
+$txtLog.ReadOnly = $true; $txtLog.BackColor = [System.Drawing.Color]::FromArgb(20, 26, 24)
 $txtLog.ForeColor = 'Gainsboro'; $txtLog.Font = New-Object System.Drawing.Font('Consolas', 9)
 $txtLog.BorderStyle = 'None'
 $form.Controls.Add($txtLog)
 
 $btnRun = New-Object System.Windows.Forms.Button
 $btnRun.Text = 'Executar selecionados'
-$btnRun.Location = '592,628'; $btnRun.Size = '200,40'
+$btnRun.Location = '612,632'; $btnRun.Size = '200,40'
 $btnRun.BackColor = $accent; $btnRun.ForeColor = 'White'; $btnRun.FlatStyle = 'Flat'
 $btnRun.Font = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
 $form.Controls.Add($btnRun)
 
 $btnLog = New-Object System.Windows.Forms.Button
-$btnLog.Text = 'Abrir log'; $btnLog.Location = '12,628'; $btnLog.Size = '110,40'
+$btnLog.Text = 'Abrir log'; $btnLog.Location = '12,632'; $btnLog.Size = '110,40'
 $btnLog.Add_Click({ if (Test-Path $LogFile) { Start-Process notepad.exe $LogFile } })
 $form.Controls.Add($btnLog)
 
@@ -499,42 +772,81 @@ function Get-Checked($list) {
     return ,$sel
 }
 
+# Executa um item com Action e devolve se deu certo
+function Invoke-Step($prefix, $item) {
+    Log "${prefix}: $($item.Name)..."
+    try { $null = & $item.Action; Log '  OK' 'ok'; return $true }
+    catch { Log "  Falhou: $($_.Exception.Message)" 'erro'; return $false }
+}
+
 $btnRun.Add_Click({
-    $t = Get-Checked $listTweaks
-    $b = Get-Checked $listBloat
-    $o = Get-Checked $listOem
-    $a = Get-Checked $listApps
-    $total = $t.Count + $b.Count + $o.Count + $a.Count
+    $t  = Get-Checked $listTweaks
+    $b  = Get-Checked $listBloat
+    $o  = Get-Checked $listOem
+    $a  = Get-Checked $listApps
+    $d  = Get-Checked $listDrivers
+    $f  = Get-Checked $listFinal
+    $newName = $txtPcName.Text.Trim()
+    $total = $t.Count + $b.Count + $o.Count + $a.Count + $d.Count + $f.Count + [int][bool]$newName
     if ($total -eq 0) { [System.Windows.Forms.MessageBox]::Show('Nada selecionado.', 'Setup') | Out-Null; return }
 
-    $ok = [System.Windows.Forms.MessageBox]::Show(
-        "Serão executadas $total ações:`n`n• $($t.Count) otimizações`n• $($b.Count) remoções de apps`n• $($o.Count) remoções de fabricante/antivírus`n• $($a.Count) instalações`n`nContinuar?",
-        'Confirmar', 'YesNo', 'Question')
-    if ($ok -ne 'Yes') { return }
+    $msg = "Serão executadas $total ações:`n`n• $($t.Count) otimizações`n• $($b.Count) remoções de apps`n• $($o.Count) remoções de fabricante/antivírus`n• $($a.Count) instalações`n• $($d.Count) itens de drivers/atualizações`n• $($f.Count + [int][bool]$newName) itens de finalização"
+    if ($d | Where-Object { $_.Name -like 'Windows Update*' }) { $msg += "`n`nO Windows Update pode levar bastante tempo." }
+    if ([System.Windows.Forms.MessageBox]::Show("$msg`n`nContinuar?", 'Confirmar', 'YesNo', 'Question') -ne 'Yes') { return }
 
-    $btnRun.Enabled = $false; $tabs.Enabled = $false
+    $btnRun.Enabled = $false; $tabs.Enabled = $false; $cmbPreset.Enabled = $false
     $progress.Maximum = $total; $progress.Value = 0
-    Log "===== Início: $OsName (build $Build) ====="
+    $script:WantLaudo = $false
+    $done = [ordered]@{ Otim = @(); Bloat = @(); Oem = @(); Apps = @(); Drivers = @(); Final = @() }
+    $start = Get-Date
+    Log "===== Início: $OsName (build $Build) • $Maker ====="
 
-    foreach ($x in $t) { Invoke-Tweak $x;       $progress.Value++ }
-    foreach ($x in $b) { Invoke-RemoveBloat $x; $progress.Value++ }
-    foreach ($x in $o) { Invoke-UninstallOem $x; $progress.Value++ }
+    foreach ($x in $t) { if (Invoke-Step 'Otimização' $x) { $done.Otim += $x.Name }; $progress.Value++ }
+    foreach ($x in @($d | Where-Object { $_.Phase -eq 'early' })) { if (Invoke-Step 'Drivers' $x) { $done.Drivers += $x.Name }; $progress.Value++ }
+    foreach ($x in $b) { if ((Invoke-RemoveBloat $x) -eq 'removido') { $done.Bloat += $x.Name }; $progress.Value++ }
+    foreach ($x in $o) { if (Invoke-UninstallOem $x) { $done.Oem += $x.Name }; $progress.Value++ }
     if ($a.Count -gt 0) {
-        if (Test-Winget) { foreach ($x in $a) { Install-App $x; $progress.Value++ } }
+        if (Test-Winget) { foreach ($x in $a) { if (Install-App $x) { $done.Apps += $x.Name }; $progress.Value++ } }
         else { $progress.Value += $a.Count }
     }
+    foreach ($x in @($d | Where-Object { $_.Phase -eq 'late' })) { if (Invoke-Step 'Drivers/atualizações' $x) { $done.Drivers += $x.Name }; $progress.Value++ }
+
+    if ($newName) {
+        Log "Renomeando o PC para $newName..."
+        try { Rename-PC $newName; Log '  OK (vale depois de reiniciar)' 'ok'; $done.Final += "Computador renomeado para $newName" }
+        catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
+        $progress.Value++
+    }
+    foreach ($x in $f) { if (Invoke-Step 'Finalizar' $x) { if ($x.Name -notlike 'Gerar laudo*') { $done.Final += $x.Name } }; $progress.Value++ }
 
     if ($script:NeedExplorerRestart) {
         Log 'Reiniciando o Explorer para aplicar ajustes visuais...'
         Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
         $script:NeedExplorerRestart = $false
     }
-    Log '===== Concluído =====' 'ok'
-    $btnRun.Enabled = $true; $tabs.Enabled = $true
+
+    if ($script:WantLaudo) {
+        Log 'Gerando o laudo do PC...'
+        $lines = @()
+        if ($done.Otim.Count)    { $lines += "Windows otimizado: $($done.Otim -join '; ')" }
+        if ($done.Bloat.Count)   { $lines += "Apps desnecessários removidos: $($done.Bloat -join ', ')" }
+        if ($done.Oem.Count)     { $lines += "Programas de fabricante/antivírus de teste removidos: $($done.Oem -join ', ')" }
+        if ($done.Apps.Count)    { $lines += "Programas instalados: $($done.Apps -join ', ')" }
+        if ($done.Drivers.Count) { $lines += "Drivers e atualizações: $($done.Drivers -join '; ')" }
+        foreach ($x in $done.Final) { $lines += $x }
+        try { New-Laudo $lines; Log '  Laudo salvo na Área de Trabalho' 'ok' } catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
+    }
+
+    $mins = [math]::Round(((Get-Date) - $start).TotalMinutes)
+    Log "===== Concluído em $mins min =====" 'ok'
+    $btnRun.Enabled = $true; $tabs.Enabled = $true; $cmbPreset.Enabled = $true
 
     $r = [System.Windows.Forms.MessageBox]::Show('Pronto! Recomendo reiniciar o PC para aplicar tudo. Reiniciar agora?', 'Concluído', 'YesNo', 'Information')
     if ($r -eq 'Yes') { Restart-Computer -Force }
 })
 
-$form.Add_Shown({ Log "Pronto. Windows $(if ($IsWin11) {'11'} else {'10'}) detectado. Revise as abas e clique em Executar." })
+$form.Add_Shown({
+    $cmbPreset.SelectedIndex = 0
+    Log "Pronto. Windows $(if ($IsWin11) {'11'} else {'10'}) detectado. Escolha um perfil no topo ou marque à mão, e clique em Executar."
+})
 [void]$form.ShowDialog()

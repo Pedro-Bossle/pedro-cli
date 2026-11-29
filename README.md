@@ -1,44 +1,77 @@
 # pedro-cli
 
-Ferramentas da **devbossle** para preparar e manter PCs com Windows 10 e 11.
+Ferramentas da **devbossle** para formatar, configurar e manter PCs com Windows 10 e 11.
 
 ## Instalar
 
 Abra o **PowerShell** e cole:
 
 ```powershell
-irm https://raw.githubusercontent.com/Pedro-Bossle/pedro-cli/main/install.ps1 | iex
+irm https://devbossle.com.br/pedro | iex
 ```
 
-Depois disso, é só digitar **`pedro`** em qualquer terminal para abrir o menu.
+Depois é só digitar **`pedro`** em qualquer terminal para abrir o menu.
+
+## Fluxo de uma formatação
+
+1. **`pedro --backup`** no PC antigo → salva tudo num pendrive/HD externo
+2. **`pedro --pendrive`** (uma vez) → seu pendrive do Windows passa a instalar sozinho
+3. Formata: no boot só escolhe a partição; conta local, idioma e teclado já vêm prontos
+4. No primeiro login o **pedro abre sozinho** → **Setup inicial** com um perfil
+5. **`pedro --restaurar`** → arquivos, Wi-Fi, favoritos e drivers de volta
+6. O setup gera o **laudo** na Área de Trabalho para entregar ao cliente
 
 ## Menu
 
 ```
- 1  Setup inicial      (PC novo / formatado)
- 2  Otimizar           (revisão e limpeza)
- 3  Otimizar completo  (+ reparo do sistema, demora)
- 4  Agendar otimização automática (a cada 4 semanas)
- 5  Remover agendamento
- 6  Atualizar o comando pedro
+ FORMATAÇÃO
+ 1  Backup antes de formatar
+ 2  Preparar pendrive de instalação automática
+ 3  Setup inicial        (PC novo / formatado)
+ 4  Restaurar backup
+ MANUTENÇÃO
+ 5  Otimizar             (revisão e limpeza)
+ 6  Otimizar completo    (+ reparo do sistema, demora)
+ 7  Gerar laudo do PC
+ 8  Agendar otimização automática (a cada 4 semanas)
+ 9  Remover agendamento
 ```
 
-## Atalhos (opcional)
+## O que cada parte faz
 
-| Comando | O que faz |
-|---|---|
-| `pedro --setup-inicial` | Interface gráfica: otimização, remoção de bloatware, apps de fabricante/antivírus, instalação de apps (winget) e ativação oficial |
-| `pedro --otimizar` | Limpa temporários/caches, remove bloatware que voltou, reaplica ajustes, TRIM/desfragmenta, atualiza apps e lista a inicialização |
-| `pedro --otimizar --completo` | O mesmo + DISM/SFC e limpeza do WinSxS |
-| `pedro --otimizar --agendar` | Roda a revisão sozinha a cada 4 semanas (domingo 12h) |
-| `pedro --atualizar` | Atualiza o comando |
+**Backup / Restaurar** — pastas pessoais de todos os usuários (inclusive as que estão no OneDrive), favoritos do Chrome/Edge/Firefox, redes Wi-Fi com senha, lista de programas (+ reinstalação pelo winget), drivers, chave do Windows da BIOS e **chave de recuperação do BitLocker**.
+
+**Pendrive** — grava `autounattend.xml` num pendrive de instalação já criado (Media Creation Tool/Rufus): pula as perguntas da configuração inicial, cria conta local sem exigir conta Microsoft, pt-BR + ABNT2 + fuso de Brasília e abre o pedro no primeiro login. **A partição continua manual.** Cria também `pedro\drivers` no pendrive para drivers de rede.
+
+**Setup inicial** (interface gráfica) — perfis de um clique (*Padrão, Cliente básico, Escritório, Gamer, Dev*) e as abas:
+- *Otimizar*: desempenho, privacidade, idioma/fuso, teclado ABNT2, inicialização rápida, energia
+- *Remover apps*: bloatware da Microsoft e de terceiros (Candy Crush, TikTok…)
+- *Fabricante*: McAfee, Norton, WildTangent e utilitários de HP/Dell/Lenovo/Acer/ASUS
+- *Instalar*: apps pelo winget
+- *Drivers*: drivers do pendrive, app oficial do fabricante, Windows Update completo
+- *Finalizar*: nome do PC, marca devbossle em Configurações → Sobre, atalho de suporte remoto (RustDesk), comando pedro + otimização agendada, laudo
+- *Ativação*: somente meios oficiais (chave da BIOS, licença digital, chave digitada)
+
+**Otimizar** — limpa temporários/caches, remove bloatware que voltou, reaplica ajustes, TRIM/desfragmenta, atualiza apps, lista a inicialização. `--completo` inclui DISM/SFC.
+
+**Laudo** — HTML com a marca devbossle: equipamento, discos (tipo, saúde, desgaste), bateria, segurança, serviços realizados e pontos de atenção (ex.: "trocar HD por SSD"). Botão para imprimir/salvar PDF.
+
+## Personalizar
+
+- Marca e contato: bloco `$Brand` no topo de `Setup-Windows.ps1` e `Laudo-Windows.ps1`
+- Listas de apps, bloatware e perfis: catálogos no começo de `Setup-Windows.ps1`
 
 Os scripts são sempre baixados na versão mais recente deste repositório: editou aqui, todos os PCs passam a usar a versão nova.
 
-## Observações
+## Arquivos
 
-- O setup cria um ponto de restauração antes de mexer em algo (marcado por padrão).
-- A limpeza não apaga senhas, histórico nem logins dos navegadores.
-- Ajustes de usuário valem para a conta que executa.
-- Ativação somente por meios oficiais (chave da BIOS, licença digital ou chave digitada).
-- Logs: `setup-windows-log.txt` na Área de Trabalho e `%LOCALAPPDATA%\pedro\logs`.
+| Arquivo | Comando |
+|---|---|
+| `install.ps1` | instalador (`irm … \| iex`) |
+| `pedro.ps1` / `pedro.cmd` | o comando `pedro` e o menu |
+| `Setup-Windows.ps1` | `pedro --setup-inicial` |
+| `Otimizar-Windows.ps1` | `pedro --otimizar` |
+| `Backup-Windows.ps1` | `pedro --backup` / `--restaurar` |
+| `Laudo-Windows.ps1` | `pedro --laudo` |
+| `Pendrive-Windows.ps1` | `pedro --pendrive` |
+| `Iniciar-Setup.bat` | setup sem instalar nada (dois cliques) |
