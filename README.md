@@ -1,8 +1,8 @@
 # pedro-cli
 
-Ferramentas da **devbossle** para preparar PCs com Windows 10 e 11.
+Ferramentas da **devbossle** para preparar e manter PCs com Windows 10 e 11.
 
-## Instalar o comando `pedro`
+## Instalar
 
 Abra o **PowerShell** e cole:
 
@@ -10,29 +10,35 @@ Abra o **PowerShell** e cole:
 irm https://raw.githubusercontent.com/Pedro-Bossle/pedro-cli/main/install.ps1 | iex
 ```
 
-## Comandos
+Depois disso, é só digitar **`pedro`** em qualquer terminal para abrir o menu.
+
+## Menu
+
+```
+ 1  Setup inicial      (PC novo / formatado)
+ 2  Otimizar           (revisão e limpeza)
+ 3  Otimizar completo  (+ reparo do sistema, demora)
+ 4  Agendar otimização automática (a cada 4 semanas)
+ 5  Remover agendamento
+ 6  Atualizar o comando pedro
+```
+
+## Atalhos (opcional)
 
 | Comando | O que faz |
 |---|---|
-| `pedro --setup-inicial` | Abre o setup com interface gráfica: otimização, remoção de bloatware, apps de fabricante/antivírus, instalação de apps (winget) e ativação oficial |
-| `pedro --atualizar` | Baixa a versão mais nova do comando |
-| `pedro --ajuda` | Mostra a ajuda |
+| `pedro --setup-inicial` | Interface gráfica: otimização, remoção de bloatware, apps de fabricante/antivírus, instalação de apps (winget) e ativação oficial |
+| `pedro --otimizar` | Limpa temporários/caches, remove bloatware que voltou, reaplica ajustes, TRIM/desfragmenta, atualiza apps e lista a inicialização |
+| `pedro --otimizar --completo` | O mesmo + DISM/SFC e limpeza do WinSxS |
+| `pedro --otimizar --agendar` | Roda a revisão sozinha a cada 4 semanas (domingo 12h) |
+| `pedro --atualizar` | Atualiza o comando |
 
-O setup é sempre baixado na versão mais recente do repositório, então basta editar o `Setup-Windows.ps1` aqui para mudar o que ele faz.
-
-## Sem instalar nada
-
-Para rodar só o setup, uma única vez:
-
-```powershell
-irm https://raw.githubusercontent.com/Pedro-Bossle/pedro-cli/main/install.ps1 | iex
-```
-
-e responda **S** quando ele perguntar se quer abrir o setup. Ou baixe a pasta e dê dois cliques em `Iniciar-Setup.bat`.
+Os scripts são sempre baixados na versão mais recente deste repositório: editou aqui, todos os PCs passam a usar a versão nova.
 
 ## Observações
 
-- Cria um ponto de restauração antes de mexer em algo (opção marcada por padrão).
-- Os ajustes de usuário valem para a conta que executa o setup.
-- A ativação usa só meios oficiais: chave da BIOS, licença digital ou chave digitada.
-- Log salvo na Área de Trabalho: `setup-windows-log.txt`.
+- O setup cria um ponto de restauração antes de mexer em algo (marcado por padrão).
+- A limpeza não apaga senhas, histórico nem logins dos navegadores.
+- Ajustes de usuário valem para a conta que executa.
+- Ativação somente por meios oficiais (chave da BIOS, licença digital ou chave digitada).
+- Logs: `setup-windows-log.txt` na Área de Trabalho e `%LOCALAPPDATA%\pedro\logs`.

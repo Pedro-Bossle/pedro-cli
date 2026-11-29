@@ -22,11 +22,7 @@ if (($userPath -split ';') -notcontains $Dir) {
 }
 $env:Path += ";$Dir"
 
-Write-Host '  Pronto! Comandos disponíveis (abra um terminal novo):' -ForegroundColor Green
-Write-Host '    pedro --setup-inicial   abre o setup do Windows'
-Write-Host '    pedro --atualizar       baixa a versão mais nova do comando'
-Write-Host '    pedro --ajuda           mostra a ajuda'
+Write-Host '  Pronto! A partir de agora é só digitar  pedro  em qualquer terminal.' -ForegroundColor Green
 Write-Host ''
-
-$r = Read-Host '  Abrir o setup inicial agora? (S/n)'
-if ($r -eq '' -or $r -match '^[sSyY]') { & (Join-Path $Dir 'pedro.ps1') --setup-inicial }
+Start-Sleep 1
+& (Join-Path $Dir 'pedro.ps1')
