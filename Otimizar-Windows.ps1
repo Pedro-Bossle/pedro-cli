@@ -54,6 +54,26 @@ function Get-FolderMB($paths) {
     foreach ($p in $paths) { $sum += (Get-ChildItem $p -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
     [math]::Round($sum / 1MB, 0)
 }
+# Remove um app da Store. Tenta para todos os usuários; se o Windows recusar
+# (erro 0x80070002, comum no Win10), remove da conta atual. Confere no final.
+function Remove-Bloat($pattern) {
+    Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object DisplayName -like $pattern |
+        ForEach-Object { try { Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction Stop | Out-Null } catch {} }
+
+    $pkgs = @(Get-AppxPackage -AllUsers -Name $pattern -ErrorAction SilentlyContinue)
+    if ($pkgs.Count -eq 0) { return @{ Status = 'ausente'; Name = $pattern } }
+    $name = $pkgs[0].Name
+    foreach ($p in $pkgs) {
+        try { Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop }
+        catch {
+            Write-Log "Remoção para todos falhou ($name): $($_.Exception.Message.Split("`n")[0]) — tentando na conta atual"
+            try { Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop } catch { Write-Log "Falhou também na conta atual: $($_.Exception.Message.Split("`n")[0])" }
+        }
+    }
+    if (Get-AppxPackage -Name $pattern -ErrorAction SilentlyContinue) { return @{ Status = 'falhou'; Name = $name } }
+    return @{ Status = 'removido'; Name = $name }
+}
+
 function Clear-Paths($label, $paths) {
     $mb = Get-FolderMB $paths
     foreach ($p in $paths) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue }
@@ -126,17 +146,16 @@ $Bloat = @(
     'SpotifyAB.SpotifyMusic','Disney.37853FC22B2CE','4DF9E0F8.Netflix','AmazonVideo.PrimeVideo','7EE7776C.LinkedInforWindows',
     'PricelinePartnerNetwork.Booking.com*','AdobeSystemsIncorporated.AdobeCreativeCloudExpress','5A894077.McAfeeSecurity'
 )
-$removed = 0
+$removed = 0; $failed = 0
 foreach ($pkg in $Bloat) {
-    $ap = Get-AppxPackage -AllUsers -Name $pkg -ErrorAction SilentlyContinue
-    if ($ap) {
-        $ap | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-        Info "Removido: $($ap[0].Name)"; $removed++
+    $r = Remove-Bloat $pkg
+    switch ($r.Status) {
+        'removido' { Info "Removido: $($r.Name)"; $removed++ }
+        'falhou'   { Warn "Não foi possível remover: $($r.Name)"; $failed++ }
     }
-    Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like $pkg |
-        Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
 }
-if ($removed -eq 0) { Ok 'Nenhum app indesejado encontrado' } else { Ok "$removed app(s) removido(s)" }
+if ($removed -eq 0 -and $failed -eq 0) { Ok 'Nenhum app indesejado encontrado' }
+else { Ok "$removed app(s) removido(s)$(if ($failed) { ", $failed falharam (veja o log)" })" }
 
 # Antivírus de teste que podem ter voltado
 $junk = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
@@ -187,10 +206,15 @@ try {
 if (-not $Opt.SemUpdate) {
     Step 'Atualizando aplicativos (winget)'
     if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Info 'Isso pode levar alguns minutos — o progresso aparece abaixo.'
         winget upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 |
-            Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*[-\\|/]\s*$' -and $_ -notmatch '█|▒' } |
-            ForEach-Object { Write-Log $_ }
-        Ok 'Atualização concluída (detalhes no log)'
+            ForEach-Object { "$_" } |
+            Where-Object { $_ -match '\w' -and $_ -notmatch '█|▒|^\s*[-\\|/]\s*$' } |
+            ForEach-Object {
+                Write-Log $_
+                Write-Host "        $($_.Trim())" -ForegroundColor DarkGray
+            }
+        Ok 'Atualização concluída'
     } else { Warn 'winget não encontrado — pulando' }
 }
 

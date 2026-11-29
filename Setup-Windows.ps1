@@ -95,7 +95,7 @@ $Tweaks = @(
         Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' 'TurnOffWindowsCopilot' 1
         Set-Reg 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' 'DisableAIDataAnalysis' 1
         Set-Reg 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' 'ShowCopilotButton' 0
-        Get-AppxPackage -AllUsers *Copilot* -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+        Remove-Bloat '*Copilot*' | Out-Null
         $script:NeedExplorerRestart = $true
     } }
     @{ Name = 'Desativar Widgets / Notícias'; On = $true; Action = {
@@ -231,15 +231,29 @@ function Invoke-Tweak($t) {
     try { & $t.Action; Log "  OK" 'ok' } catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
 }
 
+# Remove um app da Store. Tenta para todos os usuários; se o Windows recusar
+# (erro 0x80070002, comum no Win10), remove da conta atual. Confere no final.
+function Remove-Bloat($pattern) {
+    Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object DisplayName -like $pattern |
+        ForEach-Object { try { Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction Stop | Out-Null } catch {} }
+
+    $pkgs = @(Get-AppxPackage -AllUsers -Name $pattern -ErrorAction SilentlyContinue)
+    if ($pkgs.Count -eq 0) { return 'ausente' }
+    foreach ($p in $pkgs) {
+        try { Remove-AppxPackage -Package $p.PackageFullName -AllUsers -ErrorAction Stop }
+        catch { try { Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop } catch {} }
+    }
+    if (Get-AppxPackage -Name $pattern -ErrorAction SilentlyContinue) { return 'falhou' }
+    return 'removido'
+}
+
 function Invoke-RemoveBloat($b) {
     Log "Removendo: $($b.Name)..."
-    try {
-        $found = Get-AppxPackage -AllUsers -Name $b.Pkg -ErrorAction SilentlyContinue
-        if ($found) { $found | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue }
-        Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like $b.Pkg |
-            Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
-        if ($found) { Log "  Removido" 'ok' } else { Log "  Não estava instalado" 'aviso' }
-    } catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
+    switch (Remove-Bloat $b.Pkg) {
+        'removido' { Log '  Removido' 'ok' }
+        'ausente'  { Log '  Não estava instalado' 'aviso' }
+        'falhou'   { Log '  Não foi possível remover (o Windows recusou)' 'erro' }
+    }
 }
 
 function Get-InstalledPrograms {
@@ -256,14 +270,10 @@ function Invoke-UninstallOem($o) {
 
     # Apps da Store do fabricante
     foreach ($pkg in $o.Appx) {
-        $ap = Get-AppxPackage -AllUsers -Name $pkg -ErrorAction SilentlyContinue
-        if ($ap) {
-            $found++
-            $ap | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-            Log "  Removido (Store): $($ap[0].Name)" 'ok'
+        switch (Remove-Bloat $pkg) {
+            'removido' { $found++; Log "  Removido (Store): $pkg" 'ok' }
+            'falhou'   { $found++; Log "  Não foi possível remover (Store): $pkg" 'erro' }
         }
-        Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like $pkg |
-            Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null
     }
 
     # Programas tradicionais (Win32)
