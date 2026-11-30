@@ -236,10 +236,40 @@ if ($Opt.Completo) {
 
 # 7. Relatório de inicialização
 Step 'Programas que abrem junto com o Windows'
-$startup = Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue | Sort-Object Name -Unique
-if ($startup) {
-    foreach ($s in $startup) { Info $s.Name }
-    Info 'Para desativar algum: Gerenciador de Tarefas (Ctrl+Shift+Esc) > Aplicativos de inicialização'
+# Mesma fonte do Gerenciador de Tarefas: chaves Run + pastas Inicializar, filtrando os itens
+# desabilitados (StartupApproved: 1º byte par = habilitado, ímpar = desabilitado).
+function Test-StartupEnabled($approvedKey, $name) {
+    $v = (Get-ItemProperty $approvedKey -Name $name -ErrorAction SilentlyContinue).$name
+    if (-not $v) { return $true }
+    return ($v[0] % 2) -eq 0
+}
+$sa = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+$sources = @(
+    @{ Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run';             Approved = "HKCU:\$sa\Run" }
+    @{ Key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run';             Approved = "HKLM:\$sa\Run" }
+    @{ Key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Approved = "HKLM:\$sa\Run32" }
+)
+$startup = @()
+foreach ($s in $sources) {
+    $props = Get-ItemProperty $s.Key -ErrorAction SilentlyContinue
+    if (-not $props) { continue }
+    foreach ($p in $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
+        if (Test-StartupEnabled $s.Approved $p.Name) { $startup += $p.Name }
+    }
+}
+$folders = @(
+    @{ Dir = [Environment]::GetFolderPath('Startup');       Approved = "HKCU:\$sa\StartupFolder" }
+    @{ Dir = [Environment]::GetFolderPath('CommonStartup'); Approved = "HKLM:\$sa\StartupFolder" }
+)
+foreach ($f in $folders) {
+    foreach ($file in Get-ChildItem $f.Dir -File -ErrorAction SilentlyContinue | Where-Object Name -ne 'desktop.ini') {
+        if (Test-StartupEnabled $f.Approved $file.Name) { $startup += [IO.Path]::GetFileNameWithoutExtension($file.Name) }
+    }
+}
+$startup = @($startup | Sort-Object -Unique)
+if ($startup.Count) {
+    foreach ($s in $startup) { Info $s }
+    Info 'Para desativar algum: Gerenciador de Tarefas (Ctrl+Shift+Esc) > Inicializar'
 } else { Ok 'Nenhum programa extra na inicialização' }
 
 # ---------- Resumo ----------
