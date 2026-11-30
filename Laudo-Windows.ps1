@@ -23,9 +23,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit
 }
 
-function H($s) { [System.Net.WebUtility]::HtmlEncode([string]$s) }
+function Enc($s) { [System.Net.WebUtility]::HtmlEncode([string]$s) }
 function GB($b) { if ($b) { '{0:N0} GB' -f ($b / 1GB) } else { '—' } }
-function Row($k, $v) { "<tr><th>$(H $k)</th><td>$(H $v)</td></tr>" }
+function Row($k, $v) { "<tr><th>$(Enc $k)</th><td>$(Enc $v)</td></tr>" }
 $Alerts = New-Object System.Collections.Generic.List[string]
 $Goods  = New-Object System.Collections.Generic.List[string]
 
@@ -67,7 +67,7 @@ foreach ($d in Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object Devi
     if ($rel.Temperature) { $extra += "$($rel.Temperature) °C" }
     if ($rel.PowerOnHours) { $extra += "{0:N0} h ligado" -f $rel.PowerOnHours }
     $health = switch ("$($d.HealthStatus)") { 'Healthy' { 'Saudável' } 'Warning' { 'Atenção' } 'Unhealthy' { 'Com defeito' } default { "$($d.HealthStatus)" } }
-    $diskRows += "<tr><td>$(H $d.FriendlyName)</td><td>$(H $type)</td><td>$(GB $d.Size)</td><td class='$(if ($health -eq 'Saudável') { 'ok' } else { 'bad' })'>$(H $health)</td><td>$(H ($extra -join ' • '))</td></tr>"
+    $diskRows += "<tr><td>$(Enc $d.FriendlyName)</td><td>$(Enc $type)</td><td>$(GB $d.Size)</td><td class='$(if ($health -eq 'Saudável') { 'ok' } else { 'bad' })'>$(Enc $health)</td><td>$(Enc ($extra -join ' • '))</td></tr>"
     if ($health -ne 'Saudável') { $Alerts.Add("Disco $($d.FriendlyName): estado '$health'. Faça backup e considere trocar o disco.") }
     if ($type -like 'HD*') { $Alerts.Add("Disco mecânico (HD) encontrado: $($d.FriendlyName). Se o Windows estiver nele, trocar por um SSD deixa o computador várias vezes mais rápido.") }
     if ($null -ne $rel -and $rel.Wear -ge 70) { $Alerts.Add("O SSD $($d.FriendlyName) está com $($rel.Wear)% de desgaste — planeje a troca.") }
@@ -126,16 +126,16 @@ $date   = Get-Date
 $gpuTxt = ($gpus | ForEach-Object { $_.Name }) -join ' + '
 $model  = "$($cs.Manufacturer) $($cs.Model)".Trim()
 
-$alertsHtml = if ($Alerts.Count) { ($Alerts | ForEach-Object { "<li>$(H $_)</li>" }) -join '' } else { '<li class="ok">Nenhum problema encontrado.</li>' }
-$goodsHtml  = ($Goods | ForEach-Object { "<li>$(H $_)</li>" }) -join ''
-$servHtml   = if ($services.Count) { "<section><h2>Serviços realizados</h2><ul class='check'>$(($services | ForEach-Object { "<li>$(H $_)</li>" }) -join '')</ul></section>" } else { '' }
+$alertsHtml = if ($Alerts.Count) { ($Alerts | ForEach-Object { "<li>$(Enc $_)</li>" }) -join '' } else { '<li class="ok">Nenhum problema encontrado.</li>' }
+$goodsHtml  = ($Goods | ForEach-Object { "<li>$(Enc $_)</li>" }) -join ''
+$servHtml   = if ($services.Count) { "<section><h2>Serviços realizados</h2><ul class='check'>$(($services | ForEach-Object { "<li>$(Enc $_)</li>" }) -join '')</ul></section>" } else { '' }
 $batHtml    = if ($batRows) { "<section><h2>Bateria</h2><table>$batRows</table></section>" } else { '' }
-$appsHtml   = ($apps | ForEach-Object { "<span>$(H $_)</span>" }) -join ''
+$appsHtml   = ($apps | ForEach-Object { "<span>$(Enc $_)</span>" }) -join ''
 
 $html = @"
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
-<title>Laudo $(H $env:COMPUTERNAME) - $($date.ToString('dd-MM-yyyy'))</title>
+<title>Laudo $(Enc $env:COMPUTERNAME) - $($date.ToString('dd-MM-yyyy'))</title>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
   :root { --g:#007a55; --g2:#00d492; --dk:#0c1210; --mut:#5b6763; --line:#e3e9e6; }
@@ -168,10 +168,10 @@ $html = @"
 </style></head>
 <body><div class="page">
 <header>
-  <div><div class="logo">&gt;<b>$(H $Brand.Nome)</b>_</div>
+  <div><div class="logo">&gt;<b>$(Enc $Brand.Nome)</b>_</div>
        <h1>Laudo técnico do computador</h1>
-       <div class="sub">$(H $model) • $(H $env:COMPUTERNAME)</div></div>
-  <div class="meta">$($date.ToString('dd/MM/yyyy HH:mm'))<br>$(H $Brand.Site)<br>WhatsApp $(H $Brand.WhatsApp)</div>
+       <div class="sub">$(Enc $model) • $(Enc $env:COMPUTERNAME)</div></div>
+  <div class="meta">$($date.ToString('dd/MM/yyyy HH:mm'))<br>$(Enc $Brand.Site)<br>WhatsApp $(Enc $Brand.WhatsApp)</div>
 </header>
 
 <section><h2>Resumo</h2>
@@ -210,8 +210,8 @@ $batHtml
 
 <section><h2>Programas instalados ($(@($apps).Count))</h2><div class="apps">$appsHtml</div></section>
 
-<div class="sign">$(H $Brand.Nome) — responsável técnico</div>
-<footer><span>&gt;$(H $Brand.Nome)_ • $(H $Brand.Site)</span><span>WhatsApp $(H $Brand.WhatsApp) • $(H $Brand.Email)</span></footer>
+<div class="sign">$(Enc $Brand.Nome) — responsável técnico</div>
+<footer><span>&gt;$(Enc $Brand.Nome)_ • $(Enc $Brand.Site)</span><span>WhatsApp $(Enc $Brand.WhatsApp) • $(Enc $Brand.Email)</span></footer>
 </div>
 <button class="print" onclick="window.print()">Imprimir / salvar PDF</button>
 </body></html>
