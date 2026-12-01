@@ -468,7 +468,7 @@ function Get-WingetError([int]$code) {
         '0x80072F8F' { 'erro de certificado — confira se a data e a hora do PC estão certas' }
         '0x8A15000F' { 'fontes do winget com problema — rode: winget source reset --force' }
         '0x8A150011' { 'fontes do winget com problema — rode: winget source reset --force' }
-        '0x8A150014' { 'app não encontrado no winget (o ID pode ter mudado)' }
+        '0x8A150014' { 'app não encontrado — quase sempre o catálogo do winget não carregou (internet). Rode: winget source update' }
         '0x8A150019' { 'o instalador precisa ser executado sem modo administrador' }
         '0x8A15010B' { 'outro instalador já está rodando — tente de novo em alguns minutos' }
         default      { 'erro do instalador' }
