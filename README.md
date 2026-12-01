@@ -48,7 +48,7 @@ Depois é só digitar **`pedro`** em qualquer terminal para abrir o menu.
 - *Remover apps*: bloatware da Microsoft e de terceiros (Candy Crush, TikTok…)
 - *Fabricante*: McAfee, Norton, WildTangent e utilitários de HP/Dell/Lenovo/Acer/ASUS
 - *Instalar*: apps pelo winget
-- *Drivers*: drivers do pendrive, app oficial do fabricante, Windows Update completo
+- *Drivers*: drivers do pendrive, app oficial do fabricante, Windows Update completo e **drivers que faltam** (detecta dispositivos sem driver — Wi-Fi, touchpad, Bluetooth… — e busca no Windows Update inclusive os opcionais; se ainda faltar, abre a página de drivers do modelo exato)
 - *Finalizar*: nome do PC, marca devbossle em Configurações → Sobre, atalho de suporte remoto (RustDesk), comando pedro + otimização agendada, laudo
 - *Ativação*: somente meios oficiais (chave da BIOS, licença digital, chave digitada)
 

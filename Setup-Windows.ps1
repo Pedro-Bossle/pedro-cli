@@ -46,6 +46,22 @@ $Vendor = switch -Regex ($Maker) {
     default         { $null }
 }
 
+# Página de drivers do modelo exato (aberta se ainda faltar algum driver no fim)
+$Model = (Get-CimInstance Win32_ComputerSystem).Model
+$DriverPage = switch -Regex ($Maker) {
+    'ASUS' {
+        if ($Model -match '([A-Z]{1,2}\d{4}[A-Z]{1,3})') { "https://www.asus.com/supportonly/$($Matches[1].ToLower())/helpdesk_download/" }
+        else { 'https://www.asus.com/br/support/' }
+    }
+    'Dell'       { 'https://www.dell.com/support/home/pt-br?app=drivers' }
+    'Lenovo'     { 'https://pcsupport.lenovo.com/br/pt/' }
+    'HP|Hewlett' { 'https://support.hp.com/br-pt/drivers' }
+    'Acer'       { 'https://www.acer.com/br-pt/support/drivers-and-manuals' }
+    'Samsung'    { 'https://www.samsung.com/br/support/' }
+    'Positivo'   { 'https://www.meupositivo.com.br/suporte' }
+    default      { $null }
+}
+
 # ---------- Helpers ----------
 function Log([string]$msg, [string]$level = 'info') {
     $line = '[{0}] {1}' -f (Get-Date -Format 'HH:mm:ss'), $msg
@@ -99,6 +115,73 @@ function Invoke-Background([string]$code) {
     Remove-Item $ps1 -Force -ErrorAction SilentlyContinue
     return $p.ExitCode
 }
+
+# Script dos drivers que faltam (roda em segundo plano)
+# Lista dispositivos sem driver e busca no Windows Update — inclusive os drivers "opcionais",
+# que o Windows não instala sozinho — instalando só os que servem para esses dispositivos.
+# Faz 2 rodadas: alguns dispositivos (ex.: touchpad) só aparecem depois do driver de chipset.
+$MissingDriversScript = @'
+$out = $args[0]
+function W($m) { Add-Content -Path $out -Value $m -Encoding UTF8 }
+function Get-Missing {
+    @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
+        Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 22, 45 })
+}
+function Name($d) { if ($d.Name) { $d.Name } else { $d.DeviceID } }
+try {
+    # Garante que o Windows pode baixar drivers automaticamente
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
+    if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+    Set-ItemProperty $k -Name SearchOrderConfig -Value 1 -Type DWord
+    $p = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    if (Test-Path $p) { Remove-ItemProperty $p -Name ExcludeWUDriversInQualityUpdate -ErrorAction SilentlyContinue }
+
+    $session = New-Object -ComObject Microsoft.Update.Session
+    $session.ClientApplicationID = 'pedro'
+    for ($pass = 1; $pass -le 2; $pass++) {
+        $missing = Get-Missing
+        if ($missing.Count -eq 0) { W 'Todos os dispositivos estão com driver.'; exit 0 }
+        W "Dispositivos sem driver ($($missing.Count)):"
+        foreach ($m in $missing) { W "  • $(Name $m)" }
+        $ids = @($missing | ForEach-Object { $_.HardwareID } | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
+
+        W 'Procurando drivers no Windows Update (inclusive opcionais)...'
+        $searcher = $session.CreateUpdateSearcher()
+        $searcher.ServerSelection = 2   # Windows Update
+        $found = @()
+        foreach ($crit in "IsInstalled=0 and Type='Driver' and IsHidden=0 and BrowseOnly=0", "IsInstalled=0 and Type='Driver' and IsHidden=0 and BrowseOnly=1") {
+            try { foreach ($u in $searcher.Search($crit).Updates) { $found += $u } } catch {}
+        }
+        $list = New-Object -ComObject Microsoft.Update.UpdateColl
+        $seen = @{}
+        foreach ($u in $found) {
+            $hw = "$($u.DriverHardwareID)".ToUpper()
+            if (-not $hw -or $seen[$u.Identity.UpdateID]) { continue }
+            if ($ids -contains $hw) {
+                $seen[$u.Identity.UpdateID] = $true
+                if (-not $u.EulaAccepted) { $u.AcceptEula() }
+                [void]$list.Add($u)
+                W "  ↓ $($u.Title)"
+            }
+        }
+        if ($list.Count -eq 0) { W 'O Windows Update não tem driver para esses dispositivos.'; break }
+        W "Baixando e instalando $($list.Count) driver(s)..."
+        $dl = $session.CreateUpdateDownloader(); $dl.Updates = $list; [void]$dl.Download()
+        $inst = $session.CreateUpdateInstaller(); $inst.Updates = $list
+        $r = $inst.Install()
+        W ("Resultado: {0}{1}" -f $(if ($r.ResultCode -in 2, 3) { 'drivers instalados' } else { "código $($r.ResultCode)" }), $(if ($r.RebootRequired) { ' (reinício necessário)' } else { '' }))
+        pnputil /scan-devices 2>&1 | Out-Null
+        Start-Sleep 8
+    }
+    $still = Get-Missing
+    if ($still.Count -eq 0) { W 'Todos os dispositivos estão com driver.'; exit 0 }
+    W "AINDA SEM DRIVER: $(($still | ForEach-Object { Name $_ }) -join '; ')"
+    exit 2
+} catch {
+    W "ERRO: $($_.Exception.Message)"
+    exit 1
+}
+'@
 
 # Script do Windows Update (roda em segundo plano)
 $WindowsUpdateScript = @'
@@ -346,6 +429,7 @@ if ($Vendor) {
 }
 $DriverItems += @(
     @{ Name = 'Windows Update: instalar atualizações e drivers (demora)'; On = $true;  Phase = 'late'; Action = { Invoke-WindowsUpdate } }
+    @{ Name = 'Drivers que faltam (Wi-Fi, touchpad, Bluetooth, áudio…) — inclui opcionais'; On = $true; Phase = 'late'; Action = { Install-MissingDrivers } }
     @{ Name = 'Atualizar programas já instalados (winget upgrade)';     On = $false; Phase = 'late'; Action = { Update-AllApps } }
 )
 
@@ -460,6 +544,7 @@ function Test-Winget {
 }
 
 function Install-App($a) {
+    if (-not $script:WingetSourcesReady) { Update-WingetSources }
     Log "Instalando: $($a.Name)..."
     $code = Invoke-Proc 'winget' "install --id $($a.Id) -e --silent --source winget --accept-package-agreements --accept-source-agreements"
     switch ($code) {
@@ -468,6 +553,19 @@ function Install-App($a) {
         -1978335135 { Log '  Já estava instalado' 'aviso';          return $true }
         default     { Log "  Falhou: $(Get-WingetError $code)" 'erro'; return $false }
     }
+}
+
+# Atualiza o catálogo do winget (num Windows recém-instalado ele costuma estar vazio ou quebrado)
+function Update-WingetSources {
+    Log 'Atualizando o catálogo do winget...'
+    $code = Invoke-Proc 'winget' 'source update --disable-interactivity'
+    if ($code -ne 0) {
+        Log '  Catálogo com problema — reiniciando...' 'aviso'
+        [void](Invoke-Proc 'winget' 'source reset --force --disable-interactivity')
+        $code = Invoke-Proc 'winget' 'source update --disable-interactivity'
+    }
+    if ($code -eq 0) { Log '  Catálogo atualizado' 'ok' } else { Log "  Não consegui atualizar o catálogo: $(Get-WingetError $code)" 'erro' }
+    $script:WingetSourcesReady = $true
 }
 
 # Traduz os códigos de erro mais comuns do winget
@@ -552,6 +650,21 @@ function Install-UsbDrivers {
         if ($code -in 0, 3010) { Log "  Drivers instalados$(if ($code -eq 3010) { ' (reinício necessário)' })" 'ok' }
         else { Log "  pnputil terminou com código $code (alguns drivers podem não ser deste PC)" 'aviso' }
     }
+}
+
+function Install-MissingDrivers {
+    $code = Invoke-Background $MissingDriversScript
+    if ($code -eq 2) {
+        Log '  Alguns dispositivos continuam sem driver.' 'aviso'
+        if ($DriverPage) {
+            Start-Process $DriverPage
+            Log "  Abri a página de drivers deste modelo ($Model) no navegador: baixe os itens dos dispositivos listados acima." 'aviso'
+        }
+        if ($Maker -match 'ASUS') { Log '  No ASUS, o MyASUS → Suporte ao cliente → Atualização ao vivo também instala o que faltar.' 'aviso' }
+        Start-Process devmgmt.msc
+        throw 'ainda há dispositivos sem driver (veja acima)'
+    }
+    if ($code -ne 0) { throw 'não foi possível verificar os drivers (veja acima)' }
 }
 
 function Install-VendorTool {
@@ -868,7 +981,10 @@ $btnRun.Add_Click({
             Log '  Confira a internet (Wi-Fi/cabo/celular) e rode o setup de novo só com a aba Instalar.' 'aviso'
             $progress.Value += $a.Count
         }
-        elseif (Test-Winget) { foreach ($x in $a) { if (Install-App $x) { $done.Apps += $x.Name }; $progress.Value++ } }
+        elseif (Test-Winget) {
+            Update-WingetSources
+            foreach ($x in $a) { if (Install-App $x) { $done.Apps += $x.Name }; $progress.Value++ }
+        }
         else { $progress.Value += $a.Count }
     }
     foreach ($x in @($d | Where-Object { $_.Phase -eq 'late' })) { if (Invoke-Step 'Drivers/atualizações' $x) { $done.Drivers += $x.Name }; $progress.Value++ }

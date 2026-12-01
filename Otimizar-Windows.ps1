@@ -234,6 +234,16 @@ if ($Opt.Completo) {
     Ok 'Reparo concluído'
 }
 
+# Dispositivos sem driver
+Step 'Verificando drivers'
+$badDevices = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
+    Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 22, 45 } |
+    ForEach-Object { if ($_.Name) { $_.Name } else { $_.DeviceID } } | Sort-Object -Unique)
+if ($badDevices.Count) {
+    foreach ($d in $badDevices) { Warn "Sem driver / com problema: $d" }
+    Info "Rode 'pedro --setup-inicial' só com o item 'Drivers que faltam' (aba Drivers) para buscar automaticamente."
+} else { Ok 'Todos os dispositivos estão com driver' }
+
 # 7. Relatório de inicialização
 Step 'Programas que abrem junto com o Windows'
 # Mesma fonte do Gerenciador de Tarefas: chaves Run + pastas Inicializar, filtrando os itens

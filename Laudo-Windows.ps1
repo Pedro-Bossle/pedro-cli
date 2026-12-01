@@ -112,6 +112,13 @@ if ($fw) {
 $bl = manage-bde -status $env:SystemDrive 2>$null | Out-String
 $secRows += Row 'Criptografia (BitLocker)' $(if ($bl -match '(Protection On|Proteção Ativada|Proteção ativada)') { 'Ativa — guarde a chave de recuperação' } else { 'Desativada' })
 
+# Dispositivos sem driver / com problema (22 = desativado pelo usuário, 45 = desconectado)
+$badDevices = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
+    Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 22, 45 } |
+    ForEach-Object { if ($_.Name) { $_.Name } else { $_.DeviceID } } | Sort-Object -Unique)
+if ($badDevices.Count) { $Alerts.Add("Dispositivos sem driver ou com problema: $($badDevices -join '; '). Instale os drivers pelo site do fabricante.") }
+else { $Goods.Add('Todos os dispositivos estão com driver.') }
+
 # Serviços realizados
 $services = @()
 if ($ServicesFile -and (Test-Path $ServicesFile)) { $services = Get-Content $ServicesFile -Encoding UTF8 | Where-Object { $_ -match '\S' } }
