@@ -127,7 +127,19 @@ try {
     W "Resultado: $txt."
     if ($r.RebootRequired) { W 'É preciso reiniciar o PC para concluir.' }
     if ($r.ResultCode -in 2, 3) { exit 0 } else { exit 1 }
-} catch { W "ERRO: $($_.Exception.Message)"; exit 1 }
+} catch {
+    $m = $_.Exception.Message
+    $hint = switch -Regex ($m) {
+        '80240438|8024402C|8024401C|80072EFD|80072EE2|80072EE7' { 'Sem conexão com os servidores do Windows Update. Confira a internet; se for o celular, desligue "Conexão limitada".' }
+        '80244022|8024401F|80244018'                            { 'Servidor do Windows Update ocupado/recusou. Tente de novo em alguns minutos.' }
+        '80070422'                                              { 'O serviço Windows Update está desativado.' }
+        '8024000E|80240016'                                     { 'Outra atualização já está em andamento. Aguarde ou reinicie o PC e tente de novo.' }
+        default                                                 { $null }
+    }
+    W "ERRO: $m"
+    if ($hint) { W $hint }
+    exit 1
+}
 '@
 
 # ---------- Catálogo: Otimizações ----------
