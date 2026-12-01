@@ -454,8 +454,41 @@ function Install-App($a) {
         0           { Log '  Instalado' 'ok';                       return $true }
         -1978335189 { Log '  Já estava instalado/atualizado' 'aviso'; return $true }
         -1978335135 { Log '  Já estava instalado' 'aviso';          return $true }
-        default     { Log "  Falhou (código $code)" 'erro';         return $false }
+        default     { Log "  Falhou: $(Get-WingetError $code)" 'erro'; return $false }
     }
+}
+
+# Traduz os códigos de erro mais comuns do winget
+function Get-WingetError([int]$code) {
+    $hex = '0x{0:X8}' -f $code
+    $msg = switch ($hex) {
+        '0x80072EE2' { 'tempo esgotado ao baixar — internet lenta ou caiu' }
+        '0x80072EFD' { 'sem conexão com o servidor — verifique a internet' }
+        '0x80072EE7' { 'não achou o servidor (DNS) — verifique a internet' }
+        '0x80072F8F' { 'erro de certificado — confira se a data e a hora do PC estão certas' }
+        '0x8A15000F' { 'fontes do winget com problema — rode: winget source reset --force' }
+        '0x8A150011' { 'fontes do winget com problema — rode: winget source reset --force' }
+        '0x8A150014' { 'app não encontrado no winget (o ID pode ter mudado)' }
+        '0x8A150019' { 'o instalador precisa ser executado sem modo administrador' }
+        '0x8A15010B' { 'outro instalador já está rodando — tente de novo em alguns minutos' }
+        default      { 'erro do instalador' }
+    }
+    return "$msg (código $hex)"
+}
+
+# Testa se dá para alcançar os servidores do winget antes de tentar instalar
+function Test-WingetOnline {
+    foreach ($h in 'cdn.winget.microsoft.com', 'github.com') {
+        try {
+            $tcp = New-Object Net.Sockets.TcpClient
+            $task = $tcp.ConnectAsync($h, 443)
+            for ($i = 0; $i -lt 50 -and -not $task.IsCompleted; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+            $ok = $task.IsCompleted -and -not $task.IsFaulted -and $tcp.Connected
+            $tcp.Close()
+            if ($ok) { return $true }
+        } catch {}
+    }
+    return $false
 }
 
 # ---------- Ativação (somente meios oficiais) ----------
@@ -818,7 +851,12 @@ $btnRun.Add_Click({
     foreach ($x in $b) { if ((Invoke-RemoveBloat $x) -eq 'removido') { $done.Bloat += $x.Name }; $progress.Value++ }
     foreach ($x in $o) { if (Invoke-UninstallOem $x) { $done.Oem += $x.Name }; $progress.Value++ }
     if ($a.Count -gt 0) {
-        if (Test-Winget) { foreach ($x in $a) { if (Install-App $x) { $done.Apps += $x.Name }; $progress.Value++ } }
+        if (-not (Test-WingetOnline)) {
+            Log 'Sem conexão com os servidores de download — pulando a instalação de apps.' 'erro'
+            Log '  Confira a internet (Wi-Fi/cabo/celular) e rode o setup de novo só com a aba Instalar.' 'aviso'
+            $progress.Value += $a.Count
+        }
+        elseif (Test-Winget) { foreach ($x in $a) { if (Install-App $x) { $done.Apps += $x.Name }; $progress.Value++ } }
         else { $progress.Value += $a.Count }
     }
     foreach ($x in @($d | Where-Object { $_.Phase -eq 'late' })) { if (Invoke-Step 'Drivers/atualizações' $x) { $done.Drivers += $x.Name }; $progress.Value++ }
