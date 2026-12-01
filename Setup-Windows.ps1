@@ -843,7 +843,7 @@ $btnRun.Add_Click({
     $progress.Maximum = $total; $progress.Value = 0
     $script:WantLaudo = $false
     $done = [ordered]@{ Otim = @(); Bloat = @(); Oem = @(); Apps = @(); Drivers = @(); Final = @() }
-    $start = Get-Date
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     Log "===== Início: $OsName (build $Build) • $Maker ====="
 
     foreach ($x in $t) { if (Invoke-Step 'Otimização' $x) { $done.Otim += $x.Name }; $progress.Value++ }
@@ -887,7 +887,7 @@ $btnRun.Add_Click({
         try { New-Laudo $lines; Log '  Laudo salvo na Área de Trabalho' 'ok' } catch { Log "  Falhou: $($_.Exception.Message)" 'erro' }
     }
 
-    $mins = [math]::Round(((Get-Date) - $start).TotalMinutes)
+    $mins = [math]::Round($sw.Elapsed.TotalMinutes)
     Log "===== Concluído em $mins min =====" 'ok'
     $btnRun.Enabled = $true; $tabs.Enabled = $true; $cmbPreset.Enabled = $true
 
