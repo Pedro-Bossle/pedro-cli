@@ -232,5 +232,12 @@ $file = Join-Path $desktop $name
 [IO.File]::WriteAllText($file, $html, (New-Object System.Text.UTF8Encoding($true)))
 Copy-Item $file (Join-Path $archive $name) -Force
 
+# Atalho para o site na Área de Trabalho (de todos os usuários)
+try {
+    $publicDesktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+    $urlFile = Join-Path $publicDesktop "$($Brand.Nome) - suporte.url"
+    @('[InternetShortcut]', "URL=https://$($Brand.Site)", 'IconIndex=0') | Set-Content -Path $urlFile -Encoding ASCII
+} catch {}
+
 if (-not $NoOpen) { Start-Process $file }
 Write-Output $file
