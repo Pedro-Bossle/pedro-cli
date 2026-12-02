@@ -12,6 +12,7 @@ $Brand = @{
     Site     = 'devbossle.com.br'
     WhatsApp = '(54) 99674-2031'
     Email    = 'pedro.bossle.s@gmail.com'
+    Atalho   = 'Pedro Bossle - Suporte Devbossle'   # nome do web app na Área de Trabalho/menu Iniciar
 }
 
 $ServicesFile = $args | Where-Object { $_ -notlike '--*' } | Select-Object -First 1
@@ -245,11 +246,14 @@ try {
         Where-Object { Test-Path $_ } | Select-Object -First 1
     $publicDesktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     $startMenu     = [Environment]::GetFolderPath('CommonPrograms')
-    Remove-Item (Join-Path $publicDesktop "$($Brand.Nome) - suporte.url") -Force -ErrorAction SilentlyContinue   # versão antiga
+    # versões antigas do atalho
+    foreach ($old in "$($Brand.Nome) - suporte.url", "$($Brand.Nome).lnk") {
+        Remove-Item (Join-Path $publicDesktop $old), (Join-Path $startMenu $old) -Force -ErrorAction SilentlyContinue
+    }
 
     $shell = New-Object -ComObject WScript.Shell
     foreach ($dir in $publicDesktop, $startMenu) {
-        $sc = $shell.CreateShortcut((Join-Path $dir "$($Brand.Nome).lnk"))
+        $sc = $shell.CreateShortcut((Join-Path $dir "$($Brand.Atalho).lnk"))
         if ($edge) { $sc.TargetPath = $edge; $sc.Arguments = "--app=$url" }
         else       { $sc.TargetPath = $url }
         if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
