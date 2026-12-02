@@ -232,11 +232,30 @@ $file = Join-Path $desktop $name
 [IO.File]::WriteAllText($file, $html, (New-Object System.Text.UTF8Encoding($true)))
 Copy-Item $file (Join-Path $archive $name) -Force
 
-# Atalho para o site na Área de Trabalho (de todos os usuários)
+# Web app do site (janela própria do Edge, com a logo) na Área de Trabalho e no menu Iniciar de todos os usuários
 try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $url    = "https://$($Brand.Site)"
+    $dataDir = Join-Path $env:ProgramData $Brand.Nome
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    $ico = Join-Path $dataDir 'icone.ico'
+    try { Invoke-WebRequest -UseBasicParsing -Uri "$url/favicon.ico" -OutFile $ico -ErrorAction Stop } catch {}
+
+    $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
     $publicDesktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
-    $urlFile = Join-Path $publicDesktop "$($Brand.Nome) - suporte.url"
-    @('[InternetShortcut]', "URL=https://$($Brand.Site)", 'IconIndex=0') | Set-Content -Path $urlFile -Encoding ASCII
+    $startMenu     = [Environment]::GetFolderPath('CommonPrograms')
+    Remove-Item (Join-Path $publicDesktop "$($Brand.Nome) - suporte.url") -Force -ErrorAction SilentlyContinue   # versão antiga
+
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($dir in $publicDesktop, $startMenu) {
+        $sc = $shell.CreateShortcut((Join-Path $dir "$($Brand.Nome).lnk"))
+        if ($edge) { $sc.TargetPath = $edge; $sc.Arguments = "--app=$url" }
+        else       { $sc.TargetPath = $url }
+        if (Test-Path $ico) { $sc.IconLocation = "$ico,0" }
+        $sc.Description = "$($Brand.Nome) — suporte técnico e sites • WhatsApp $($Brand.WhatsApp)"
+        $sc.Save()
+    }
 } catch {}
 
 if (-not $NoOpen) { Start-Process $file }
