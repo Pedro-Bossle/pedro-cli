@@ -128,6 +128,11 @@ function Get-Missing {
         Where-Object { $_.ConfigManagerErrorCode -and $_.ConfigManagerErrorCode -notin 22, 45 })
 }
 function Name($d) { if ($d.Name) { $d.Name } else { $d.DeviceID } }
+# Há alguma saída de som funcionando? (endpoints de reprodução: SWD\MMDEVAPI\{0.0.0....})
+function Test-AudioOutput {
+    @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.Status -eq 'OK' -and $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' }).Count -gt 0
+}
 try {
     # Garante que o Windows pode baixar drivers automaticamente
     $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching'
@@ -140,7 +145,7 @@ try {
     $session.ClientApplicationID = 'pedro'
     for ($pass = 1; $pass -le 2; $pass++) {
         $missing = Get-Missing
-        if ($missing.Count -eq 0) { W 'Todos os dispositivos estão com driver.'; exit 0 }
+        if ($missing.Count -eq 0) { W 'Todos os dispositivos estão com driver.'; break }
         W "Dispositivos sem driver ($($missing.Count)):"
         foreach ($m in $missing) { W "  • $(Name $m)" }
         $ids = @($missing | ForEach-Object { $_.HardwareID } | Where-Object { $_ } | ForEach-Object { $_.ToUpper() })
@@ -174,8 +179,21 @@ try {
         Start-Sleep 8
     }
     $still = Get-Missing
-    if ($still.Count -eq 0) { W 'Todos os dispositivos estão com driver.'; exit 0 }
-    W "AINDA SEM DRIVER: $(($still | ForEach-Object { Name $_ }) -join '; ')"
+    if ($still.Count) { W "AINDA SEM DRIVER: $(($still | ForEach-Object { Name $_ }) -join '; ')" }
+
+    # Som: o driver pode estar "instalado" (genérico) e mesmo assim não haver saída de áudio
+    $audioOk = Test-AudioOutput
+    if (-not $audioOk) {
+        W 'Nenhuma saída de som funcionando — reiniciando os serviços de áudio...'
+        Restart-Service AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
+        Start-Service Audiosrv -ErrorAction SilentlyContinue
+        Start-Sleep 5
+        $audioOk = Test-AudioOutput
+        if ($audioOk) { W 'Som voltou a funcionar.' }
+        else { W 'SEM SAÍDA DE SOM: o áudio precisa do driver do fabricante (em notebooks Intel recentes: Intel Smart Sound Technology + Realtek/Cirrus, nessa ordem).' }
+    } else { W 'Saída de som funcionando.' }
+
+    if ($still.Count -eq 0 -and $audioOk) { exit 0 }
     exit 2
 } catch {
     W "ERRO: $($_.Exception.Message)"
@@ -661,8 +679,9 @@ function Install-MissingDrivers {
             Log "  Abri a página de drivers deste modelo ($Model) no navegador: baixe os itens dos dispositivos listados acima." 'aviso'
         }
         if ($Maker -match 'ASUS') { Log '  No ASUS, o MyASUS → Suporte ao cliente → Atualização ao vivo também instala o que faltar.' 'aviso' }
+        Log '  Sem som? Na página do modelo, seção Audio: instale Intel Smart Sound Technology e depois o driver Realtek/Cirrus, e reinicie.' 'aviso'
         Start-Process devmgmt.msc
-        throw 'ainda há dispositivos sem driver (veja acima)'
+        throw 'ainda há dispositivos sem driver ou sem som (veja acima)'
     }
     if ($code -ne 0) { throw 'não foi possível verificar os drivers (veja acima)' }
 }

@@ -120,6 +120,11 @@ $badDevices = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
 if ($badDevices.Count) { $Alerts.Add("Dispositivos sem driver ou com problema: $($badDevices -join '; '). Instale os drivers pelo site do fabricante.") }
 else { $Goods.Add('Todos os dispositivos estão com driver.') }
 
+# Som: há alguma saída de áudio funcionando?
+$audioOut = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -eq 'OK' -and $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' })
+if ($audioOut.Count -eq 0) { $Alerts.Add('Nenhuma saída de som funcionando: falta o driver de áudio do fabricante (em notebooks Intel recentes: Intel Smart Sound Technology + Realtek/Cirrus).') }
+
 # Serviços realizados
 $services = @()
 if ($ServicesFile -and (Test-Path $ServicesFile)) { $services = Get-Content $ServicesFile -Encoding UTF8 | Where-Object { $_ -match '\S' } }

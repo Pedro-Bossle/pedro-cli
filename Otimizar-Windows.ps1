@@ -244,6 +244,18 @@ if ($badDevices.Count) {
     Info "Rode 'pedro --setup-inicial' só com o item 'Drivers que faltam' (aba Drivers) para buscar automaticamente."
 } else { Ok 'Todos os dispositivos estão com driver' }
 
+$audioOut = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -eq 'OK' -and $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' })
+if ($audioOut.Count -eq 0) {
+    Restart-Service AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
+    Start-Service Audiosrv -ErrorAction SilentlyContinue
+    Start-Sleep 5
+    $audioOut = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.Status -eq 'OK' -and $_.InstanceId -like 'SWD\MMDEVAPI\{0.0.0.*' })
+}
+if ($audioOut.Count -eq 0) { Warn 'Nenhuma saída de som funcionando: instale o driver de áudio do fabricante (Intel Smart Sound Technology + Realtek/Cirrus, nessa ordem).' }
+else { Ok 'Som funcionando' }
+
 # 7. Relatório de inicialização
 Step 'Programas que abrem junto com o Windows'
 # Mesma fonte do Gerenciador de Tarefas: chaves Run + pastas Inicializar, filtrando os itens
